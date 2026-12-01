@@ -136,6 +136,23 @@ target_link_libraries(basscarrier_gui PRIVATE
     juce::juce_gui_basics
     ${BASSCARRIER_JUCE_FLAGS})
 
+# Debug builds get the jinspect GUI inspector (https://github.com/argentstygian/juce-inspector, MIT):
+# a localhost-only hook that scripts use to read and drive the UI (see docs/GUI-INSPECTOR.md).
+# Release builds compile it out entirely.
+FetchContent_Declare(jinspect
+    GIT_REPOSITORY https://github.com/argentstygian/juce-inspector.git
+    GIT_TAG        88d4b451073639a8f37feed4387f247986539315)
+
+FetchContent_MakeAvailable(jinspect)
+
+option(BASSCARRIER_GUI_INSPECTOR "Compile the jinspect GUI inspector into Debug builds of the desktop app" ON)
+
+if(BASSCARRIER_GUI_INSPECTOR)
+    jinspect_add(basscarrier_gui CONFIGS Debug)
+else()
+    jinspect_add(basscarrier_gui CONFIGS NONE)
+endif()
+
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------

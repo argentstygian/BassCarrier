@@ -151,6 +151,20 @@ void CodecSettingsControls::changed()
         onChange();
 }
 
+void CodecSettingsControls::setIDs (const juce::String& id)
+{
+    setComponentID (id);
+    schemeLabel.setComponentID (id + ".schemeLabel");
+    schemeBox.setComponentID (id + ".schemeBox");
+    symbolLabel.setComponentID (id + ".symbolLabel");
+    symbolSlider.setComponentID (id + ".symbolSlider");
+    rateLabel.setComponentID (id + ".rateLabel");
+    strengthLabel.setComponentID (id + ".strengthLabel");
+    strengthSlider.setComponentID (id + ".strengthSlider");
+    cutoffLabel.setComponentID (id + ".cutoffLabel");
+    cutoffSlider.setComponentID (id + ".cutoffSlider");
+}
+
 void CodecSettingsControls::updateRate()
 {
     const auto bitsPerSecond = sampleRate / symbolSlider.getValue() * basscarrier::bitsPerSymbol (shownScheme());

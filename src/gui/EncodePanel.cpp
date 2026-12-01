@@ -31,6 +31,23 @@ EncodePanel::EncodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
     setUpPasswordField (passwordEditor, "Optional. Encrypts the message (adds 32 bytes)");
     passwordEditor.onTextChange = [this] { updateCapacity(); };
 
+    // Stable IDs for tests and the debug inspector (docs/GUI-INSPECTOR.md).
+    setComponentID ("encode");
+    chooseButton.setComponentID ("encode.chooseButton");
+    playTrackButton.setComponentID ("encode.playTrackButton");
+    trackLabel.setComponentID ("encode.trackLabel");
+    trackInfo.setComponentID ("encode.trackInfo");
+    messageHeading.setComponentID ("encode.messageHeading");
+    byteCount.setComponentID ("encode.byteCount");
+    messageEditor.setComponentID ("encode.messageEditor");
+    settingsControls.setIDs ("encode.settings");
+    capacityLabel.setComponentID ("encode.capacityLabel");
+    encodeButton.setComponentID ("encode.encodeButton");
+    playResultButton.setComponentID ("encode.playResultButton");
+    statusLabel.setComponentID ("encode.statusLabel");
+    passwordLabel.setComponentID ("encode.passwordLabel");
+    passwordEditor.setComponentID ("encode.passwordEditor");
+
     trackLabel.setText ("No track chosen. Drop an audio file here or choose one.", juce::dontSendNotification);
     trackLabel.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     trackInfo.setColour (juce::Label::textColourId, juce::Colour (0xff8a96a8));
@@ -172,26 +189,26 @@ void EncodePanel::chooseOutputAndEncode()
                               | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
-                              auto file = fc.getResult();
-
-                              if (file == juce::File())
-                                  return;
-
-                              if (file.getFileExtension().isEmpty())
-                                  file = file.withFileExtension ("wav");
-
-                              if (! basscarrier::isWritableExtension (file.getFileExtension()))
-                              {
-                                  setStatus (statusLabel, "Save as .wav, .flac or .aiff.", true);
-                                  return;
-                              }
-
-                              encodeTo (file);
+                              // encodeTo checks the extension, for the inspector's action too.
+                              if (auto file = fc.getResult(); file != juce::File())
+                                  encodeTo (file);
                           });
 }
 
-void EncodePanel::encodeTo (const juce::File& output)
+void EncodePanel::encodeTo (juce::File output)
 {
+    if (track == nullptr || busy)
+        return;
+
+    if (output.getFileExtension().isEmpty())
+        output = output.withFileExtension ("wav");
+
+    if (! basscarrier::isWritableExtension (output.getFileExtension()))
+    {
+        setStatus (statusLabel, "Save as .wav, .flac or .aiff.", true);
+        return;
+    }
+
     if (player.isPlaying (output))
         player.stop();
 

@@ -57,6 +57,27 @@ bool Player::isPlaying (const juce::File& file) const
     return transport.isPlaying() && file != juce::File() && file == currentFile;
 }
 
+bool Player::isPlaying() const
+{
+    return transport.isPlaying();
+}
+
+double Player::getPositionSeconds() const
+{
+    return transport.getCurrentPosition();
+}
+
+juce::String Player::describeOutput() const
+{
+    if (deviceError.isNotEmpty())
+        return "error: " + deviceError;
+
+    if (auto* device = deviceManager.getCurrentAudioDevice())
+        return device->getTypeName() + ": " + device->getName();
+
+    return "no output device";
+}
+
 void Player::changeListenerCallback (juce::ChangeBroadcaster*)
 {
     notify();

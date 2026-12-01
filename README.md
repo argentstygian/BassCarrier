@@ -212,6 +212,9 @@ scheme; the line under the message says which one it found, and any speed change
 password and press Enter or click **Decode**. After an encode, the decode tab checks the new file
 automatically, with the same password. It shows binary messages as hex, and **Save message** writes the raw bytes.
 
+Debug builds of the app include a localhost-only inspector that scripts can use to read and drive the UI;
+`scripts/gui-e2e.ps1` uses it for an end-to-end check. See [docs/GUI-INSPECTOR.md](docs/GUI-INSPECTOR.md).
+
 ## Licence
 
 BassCarrier is under the GNU Affero General Public License v3.0; see [LICENSE](LICENSE).

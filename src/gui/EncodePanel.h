@@ -19,6 +19,17 @@ public:
 
     void refreshPlayButtons();
 
+    /** What the file dialogs lead to: read a track in the background, or encode the loaded
+        track into output (an extension-less name gets .wav). Errors go to the status line. */
+    void loadTrack (const juce::File&);
+    void encodeTo (juce::File output);
+
+    bool isBusy() const { return busy; }
+    bool hasTrack() const { return track != nullptr; }
+    bool canEncode() const { return encodeButton.isEnabled(); }
+    juce::File getTrackFile() const { return trackFile; }
+    juce::File getResultFile() const { return resultFile; }
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -29,9 +40,7 @@ public:
 
 private:
     void chooseTrack();
-    void loadTrack (const juce::File&);
     void chooseOutputAndEncode();
-    void encodeTo (const juce::File&);
     void updateCapacity();
     void togglePlay (const juce::File&);
     std::vector<std::uint8_t> messageBytes() const;

@@ -15,6 +15,14 @@ public:
 
     bool isPlaying (const juce::File& file) const;
 
+    /** Whether anything is playing, the file last started, and the position in it. */
+    bool isPlaying() const;
+    juce::File getCurrentFile() const { return currentFile; }
+    double getPositionSeconds() const;
+
+    /** The output device's name, or why there is none. */
+    juce::String describeOutput() const;
+
     /** Called on the message thread when playback starts or stops. */
     std::function<void()> onStateChange;
 

@@ -52,6 +52,21 @@ DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
     setUpPasswordField (passwordEditor, "Only needed for an encrypted message");
     passwordEditor.onReturnKey = [this] { startDecode(); };
 
+    // Stable IDs for tests and the debug inspector (docs/GUI-INSPECTOR.md).
+    setComponentID ("decode");
+    chooseButton.setComponentID ("decode.chooseButton");
+    playButton.setComponentID ("decode.playButton");
+    fileLabel.setComponentID ("decode.fileLabel");
+    settingsControls.setIDs ("decode.settings");
+    decodeButton.setComponentID ("decode.decodeButton");
+    saveButton.setComponentID ("decode.saveButton");
+    statusLabel.setComponentID ("decode.statusLabel");
+    messageHeading.setComponentID ("decode.messageHeading");
+    resultEditor.setComponentID ("decode.resultEditor");
+    statsLabel.setComponentID ("decode.statsLabel");
+    passwordLabel.setComponentID ("decode.passwordLabel");
+    passwordEditor.setComponentID ("decode.passwordEditor");
+
     fileLabel.setText ("No file chosen. Drop an encoded track here or choose one.", juce::dontSendNotification);
     fileLabel.setFont (juce::FontOptions (16.0f, juce::Font::bold));
     messageHeading.setFont (juce::FontOptions (15.0f, juce::Font::bold));
@@ -281,16 +296,17 @@ void DecodePanel::savePayload()
                               | juce::FileBrowserComponent::warnAboutOverwriting,
                           [this] (const juce::FileChooser& fc)
                           {
-                              const auto target = fc.getResult();
-
-                              if (target == juce::File())
-                                  return;
-
-                              if (target.replaceWithData (payload.data(), payload.size()))
-                                  setStatus (statusLabel, "Saved " + target.getFileName() + ".");
-                              else
-                                  setStatus (statusLabel, "Can't write " + target.getFullPathName(), true);
+                              if (const auto target = fc.getResult(); target != juce::File())
+                                  saveMessageTo (target);
                           });
+}
+
+void DecodePanel::saveMessageTo (const juce::File& target)
+{
+    if (target.replaceWithData (payload.data(), payload.size()))
+        setStatus (statusLabel, "Saved " + target.getFileName() + ".");
+    else
+        setStatus (statusLabel, "Can't write " + target.getFullPathName(), true);
 }
 
 void DecodePanel::refreshPlayButtons()

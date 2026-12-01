@@ -19,6 +19,14 @@ public:
         replaces the one in the password field. */
     void decodeEncodedFile (const juce::File& file, const basscarrier::Settings& settings, const juce::String& password);
 
+    /** Writes the decoded message to target, as if it was picked in the save dialog. */
+    void saveMessageTo (const juce::File& target);
+
+    bool isBusy() const { return busy; }
+    bool canSave() const { return saveButton.isEnabled(); }
+    int getMessageSize() const { return (int) payload.size(); }
+    juce::File getFile() const { return file; }
+
     void refreshPlayButtons();
 
     void paint (juce::Graphics&) override;

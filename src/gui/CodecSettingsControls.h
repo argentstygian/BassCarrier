@@ -31,6 +31,9 @@ public:
     /** For the bits-per-second readout. */
     void setSampleRate (double rate);
 
+    /** Sets this component's ID to id and its children's to id + ".symbolSlider" and so on. */
+    void setIDs (const juce::String& id);
+
     std::function<void()> onChange;
 
     void resized() override;
