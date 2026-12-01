@@ -1,0 +1,13 @@
+# Build output
+/build/
+/out/
+.vs/
+CMakeUserPresets.json
+
+# Audio and test files made while trying it out
+*.wav
+*.flac
+*.aif
+*.aiff
+*.mp3
+*.ogg

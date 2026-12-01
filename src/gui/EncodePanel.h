@@ -1,0 +1,51 @@
+#pragma once
+
+#include "AudioFiles.h"
+#include "CodecSettingsControls.h"
+#include "Player.h"
+
+#include <juce_gui_basics/juce_gui_basics.h>
+
+/** Pick a track, type a message, and save an encoded copy. */
+class EncodePanel final : public juce::Component,
+                          public juce::FileDragAndDropTarget
+{
+public:
+    EncodePanel (Player&, juce::ThreadPool&);
+
+    /** Called after a successful encode, with the file written and the symbol length used. */
+    std::function<void (const juce::File&, int symbolLength)> onEncoded;
+
+    void refreshPlayButtons();
+
+    void paint (juce::Graphics&) override;
+    void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override;
+    void fileDragExit (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int, int) override;
+
+private:
+    void chooseTrack();
+    void loadTrack (const juce::File&);
+    void chooseOutputAndEncode();
+    void encodeTo (const juce::File&);
+    void updateCapacity();
+    void togglePlay (const juce::File&);
+    std::vector<std::uint8_t> messageBytes() const;
+
+    Player& player;
+    juce::ThreadPool& pool;
+
+    juce::TextButton chooseButton { "Choose track..." }, playTrackButton { "Play" };
+    juce::Label trackLabel, trackInfo, messageHeading { {}, "Message" }, byteCount, capacityLabel, statusLabel;
+    juce::TextEditor messageEditor;
+    CodecSettingsControls settingsControls;
+    juce::TextButton encodeButton { "Encode and save..." }, playResultButton { "Play result" };
+
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::shared_ptr<const dubstep::LoadedAudio> track;
+    juce::File trackFile, resultFile;
+    bool busy = false, dragHover = false;
+};
