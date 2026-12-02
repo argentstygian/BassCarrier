@@ -1,6 +1,9 @@
+#include "Analysis.h"
 #include "AudioFiles.h"
+#include "Bench.h"
 #include "Crypto.h"
 #include "DubstepCodec.h"
+#include "MultibandCodec.h"
 
 #include <juce_core/juce_core.h>
 
@@ -282,6 +285,80 @@ namespace
                 expect (! plainFrame.encrypted);
             }
 
+            beginTest ("Analysis: identical and level-shifted files");
+            {
+                const auto track = makeTrack (2, 44100.0, 10.0);
+                dubstep::analysis::QualityReport report;
+                expect (dubstep::analysis::compare (track, track, 44100.0, report).wasOk());
+                expect (std::isinf (report.snrDb) && report.snrDb > 0, "identical files should have infinite SNR");
+                expectWithinAbsoluteError (report.levelChangeDb, 0.0, 1.0e-6);
+                expectWithinAbsoluteError (report.lsdDb, 0.0, 1.0e-6);
+
+                auto quieter = track;
+                quieter.applyGain (0.5f);
+                expect (dubstep::analysis::compare (track, quieter, 44100.0, report).wasOk());
+                expectWithinAbsoluteError (report.levelChangeDb, -6.02, 0.01);
+                expect (report.snrDb > 100.0, "a pure gain change isn't distortion; SNR " + juce::String (report.snrDb));
+
+                juce::AudioBuffer<float> shorter (2, 1000);
+                expect (dubstep::analysis::compare (track, shorter, 44100.0, report).failed());
+            }
+
+            beginTest ("Analysis: known noise level and SNR");
+            {
+                const auto track = makeTrack (1, 44100.0, 10.0);
+                auto noisy = track;
+                juce::Random random (7);
+                double signal = 0.0, added = 0.0;
+
+                for (int i = 0; i < noisy.getNumSamples(); ++i)
+                {
+                    const auto n = 0.01f * (random.nextFloat() * 2.0f - 1.0f);
+                    noisy.setSample (0, i, track.getSample (0, i) + n);
+                    signal += (double) track.getSample (0, i) * track.getSample (0, i);
+                    added += (double) n * n;
+                }
+
+                dubstep::analysis::QualityReport report;
+                expect (dubstep::analysis::compare (track, noisy, 44100.0, report).wasOk());
+                expectWithinAbsoluteError (report.snrDb, 10.0 * std::log10 (signal / added), 0.2);
+                expectWithinAbsoluteError (report.errorRmsDb, 10.0 * std::log10 (added / noisy.getNumSamples()), 0.2);
+            }
+
+            beginTest ("Loudness: -20 dBFS 997 Hz sine reads -23.01 LUFS");
+            {
+                for (auto rate : { 44100.0, 48000.0 })
+                {
+                    juce::AudioBuffer<float> sine (1, (int) (rate * 5.0));
+
+                    for (int i = 0; i < sine.getNumSamples(); ++i)
+                        sine.setSample (0, i, (float) (0.1 * std::sin (juce::MathConstants<double>::twoPi * 997.0 * i / rate)));
+
+                    expectWithinAbsoluteError (dubstep::analysis::integratedLoudness (sine, rate), -23.01, 0.1);
+                }
+            }
+
+            beginTest ("Bench: unchanged and quieter audio decode exactly");
+            {
+                const auto payload = bytesOf ("bench");
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 20.0), 44100.0, payload, {});
+                const dubstep::bench::Decoder decoder = [] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                {
+                    return dubstep::decode (audio, rate, {}, out);
+                };
+
+                const auto attacks = dubstep::bench::standardAttacks();
+                expect (dubstep::bench::run (attacks[0], encoded, 44100.0, payload, decoder).exact());
+                expect (dubstep::bench::run (attacks[1], encoded, 44100.0, payload, decoder).exact());
+
+                auto wrong = payload;
+                wrong[0] ^= 0x05;
+                const auto mismatch = dubstep::bench::run (attacks[0], encoded, 44100.0, wrong, decoder);
+                expect (mismatch.found && mismatch.lengthOk && mismatch.bitErrors == 2);
+            }
+
+            runMultibandTests();
+
             beginTest ("Invalid settings are refused");
             {
                 dubstep::EncodeResult result;
@@ -293,6 +370,220 @@ namespace
         }
 
     private:
+        static dubstep::Settings multibandSettings (int symbolLength = 4096)
+        {
+            dubstep::Settings settings;
+            settings.scheme = dubstep::Scheme::multiband;
+            settings.symbolLength = symbolLength;
+            return settings;
+        }
+
+        void runMultibandTests()
+        {
+            beginTest ("Multiband: capacity matches the encoded length");
+            {
+                const auto settings = multibandSettings (4096);
+                const auto length = dubstep::encodedLength (20, settings, 44100.0);
+                expectEquals (dubstep::payloadCapacity (length, settings, 44100.0), 20);
+                expect (dubstep::payloadCapacity (length - 4096, settings, 44100.0) < 20);
+                expectEquals (dubstep::multiband::preambleSymbols (4096, 44100.0), 16);
+                expectEquals (dubstep::multiband::preambleSymbolLength (4096, 44100.0), 2756);
+            }
+
+            for (const auto rate : { 44100.0, 48000.0 })
+                for (const auto channels : { 1, 2 })
+                {
+                    beginTest ("Multiband round trip: " + juce::String ((int) rate) + " Hz, " + juce::String (channels) + " channel(s)");
+                    expectRoundTrip (makeTrack (channels, rate, 10.0), rate, bytesOf ("multiband payload"), multibandSettings());
+                }
+
+            beginTest ("Multiband: empty message and a quiet track");
+            expectRoundTrip (makeTrack (2, 44100.0, 6.0), 44100.0, {}, multibandSettings());
+            expectRoundTrip (makeTrack (2, 44100.0, 10.0, 0.01f), 44100.0, bytesOf ("quiet"), multibandSettings());
+
+            beginTest ("Multiband: delayed and phase-inverted audio");
+            {
+                const auto settings = multibandSettings();
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 10.0), 44100.0, bytesOf ("shifted"), settings);
+
+                for (const auto delay : { 1, 2047, 4096, 12345, 100000 })
+                {
+                    auto shifted = withLeadingSamples (encoded, delay);
+
+                    if (delay == 12345)
+                        shifted.applyGain (-1.0f);
+
+                    const auto decoded = decodeOrFail (shifted, 44100.0, settings);
+                    expect (decoded.payload == bytesOf ("shifted"), "delay " + juce::String (delay));
+                    expect (decoded.crcOk);
+                    expect (std::abs (decoded.startSample - delay) <= 16, "frame start " + juce::String (decoded.startSample) + ", expected " + juce::String (delay));
+                    expect (decoded.inverted == (delay == 12345));
+                }
+            }
+
+            beginTest ("Multiband survives gain, dither, light noise, resampling, mono and leading silence");
+            {
+                const auto settings = multibandSettings();
+                const auto payload = bytesOf ("robust");
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 10.0), 44100.0, payload, settings);
+                const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                {
+                    return dubstep::decode (audio, rate, settings, out);
+                };
+
+                for (const auto& attack : dubstep::bench::standardAttacks())
+                {
+                    // Phase-shifting filters, speed changes, lossy codecs and loud noise depend on strength and
+                    // symbol length (and there is no timing recovery yet); the bench measures those.
+                    if (attack.name.startsWith ("Speed") || attack.name.startsWith ("High-pass")
+                        || attack.name.startsWith ("Ogg") || attack.name.contains ("-20 dBFS"))
+                        continue;
+
+                    const auto r = dubstep::bench::run (attack, encoded, 44100.0, payload, decoder);
+                    expect (r.exact(), attack.name + ": " + (r.found ? juce::String (r.bitErrors) + " bit errors" : r.error));
+                }
+            }
+
+            beginTest ("Decoding tries both schemes");
+            {
+                const auto track = makeTrack (2, 44100.0, 20.0);
+                const auto viaMultiband = encodeOrFail (track, 44100.0, bytesOf ("mb"), multibandSettings (dubstep::defaultSymbolLength));
+                const auto viaBass = encodeOrFail (track, 44100.0, bytesOf ("bass"), {});
+
+                dubstep::DecodeResult decoded;
+                auto used = dubstep::Scheme::bass;
+                expect (dubstep::decodeAnyScheme (viaMultiband, 44100.0, {}, decoded, used).wasOk());
+                expect (used == dubstep::Scheme::multiband && decoded.crcOk && decoded.payload == bytesOf ("mb"));
+
+                expect (dubstep::decodeAnyScheme (viaBass, 44100.0, multibandSettings (dubstep::defaultSymbolLength), decoded, used).wasOk());
+                expect (used == dubstep::Scheme::bass && decoded.crcOk && decoded.payload == bytesOf ("bass"));
+            }
+
+            beginTest ("Multiband: plain track has no message, bad strength is refused");
+            {
+                dubstep::DecodeResult decoded;
+                const auto outcome = dubstep::decode (makeTrack (2, 44100.0, 20.0), 44100.0, multibandSettings(), decoded);
+                expect (outcome.failed() || ! decoded.crcOk);
+
+                auto settings = multibandSettings();
+                settings.strengthDb = 6.0;
+                dubstep::EncodeResult result;
+                expect (dubstep::encode (makeTrack (1, 44100.0, 10.0), 44100.0, {}, settings, result).failed());
+            }
+
+            runDpskTests();
+        }
+
+        static dubstep::Settings dpskSettings (int symbolLength = 8192, double strengthDb = -10.0)
+        {
+            dubstep::Settings settings;
+            settings.scheme = dubstep::Scheme::dpsk;
+            settings.symbolLength = symbolLength;
+            settings.strengthDb = strengthDb;
+            return settings;
+        }
+
+        void runDpskTests()
+        {
+            beginTest ("DPSK: capacity matches the encoded length, short symbols are refused");
+            {
+                const auto settings = dpskSettings();
+                const auto length = dubstep::encodedLength (20, settings, 44100.0);
+                expectEquals (dubstep::payloadCapacity (length, settings, 44100.0), 20);
+                expect (dubstep::payloadCapacity (length - 8192, settings, 44100.0) < 20);
+                expect (dubstep::validate (dpskSettings (1024), 44100.0).isNotEmpty());
+                expect (dubstep::validate (dpskSettings (4096), 44100.0).isEmpty());
+            }
+
+            for (const auto rate : { 44100.0, 48000.0 })
+                for (const auto channels : { 1, 2 })
+                {
+                    beginTest ("DPSK round trip: " + juce::String ((int) rate) + " Hz, " + juce::String (channels) + " channel(s)");
+                    expectRoundTrip (makeTrack (channels, rate, 14.0), rate, bytesOf ("dpsk payload"), dpskSettings());
+                }
+
+            beginTest ("DPSK: empty message, a quiet track and digital silence");
+            expectRoundTrip (makeTrack (2, 44100.0, 8.0), 44100.0, {}, dpskSettings());
+            expectRoundTrip (makeTrack (2, 44100.0, 14.0, 0.01f), 44100.0, bytesOf ("quiet"), dpskSettings());
+            {
+                juce::AudioBuffer<float> silence (2, 44100 * 14);
+                silence.clear();
+                expectRoundTrip (silence, 44100.0, bytesOf ("silence"), dpskSettings());
+            }
+
+            beginTest ("DPSK: delayed and phase-inverted audio");
+            {
+                const auto settings = dpskSettings();
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, bytesOf ("shifted"), settings);
+
+                for (const auto delay : { 3, 12345, 100000 })
+                {
+                    auto shifted = withLeadingSamples (encoded, delay);
+
+                    if (delay == 12345)
+                        shifted.applyGain (-1.0f);
+
+                    const auto decoded = decodeOrFail (shifted, 44100.0, settings);
+                    expect (decoded.payload == bytesOf ("shifted") && decoded.crcOk, "delay " + juce::String (delay));
+                    expect (std::abs (decoded.startSample - delay) <= 16, "frame start " + juce::String (decoded.startSample) + ", expected " + juce::String (delay));
+                }
+            }
+
+            beginTest ("DPSK survives the bench attacks, high-pass filters included");
+            {
+                const auto settings = dpskSettings();
+                const auto payload = bytesOf ("robust");
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, payload, settings);
+                const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                {
+                    return dubstep::decode (audio, rate, settings, out);
+                };
+
+                for (const auto& attack : dubstep::bench::standardAttacks())
+                {
+                    // Loud noise and low-rate Vorbis depend on strength and on the music (this synthetic track has
+                    // little but one sine in the bass); the bench measures those on real tracks.
+                    if (attack.name.contains ("-20 dBFS") || attack.name == "Ogg Vorbis 64 kbps")
+                        continue;
+
+                    const auto r = dubstep::bench::run (attack, encoded, 44100.0, payload, decoder);
+                    expect (r.exact(), attack.name + ": " + (r.found ? juce::String (r.bitErrors) + " bit errors" : r.error));
+                }
+            }
+
+            beginTest ("DPSK reports the speed change it corrected");
+            {
+                const auto settings = dpskSettings();
+                const auto payload = bytesOf ("faster");
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, payload, settings);
+
+                for (const auto& attack : dubstep::bench::standardAttacks())
+                {
+                    if (attack.name != "Speed +1%")
+                        continue;
+
+                    auto audio = encoded;
+                    auto rate = 44100.0;
+                    expect (attack.apply (audio, rate).wasOk());
+                    const auto decoded = decodeOrFail (audio, rate, settings);
+                    expect (decoded.crcOk && decoded.payload == payload);
+                    expect (std::abs (decoded.speedChangePercent - 1.0) < 0.15,
+                            "speed " + juce::String (decoded.speedChangePercent, 3) + "%, expected about +1%");
+                }
+            }
+
+            beginTest ("Decoding finds DPSK without being told");
+            {
+                const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, bytesOf ("auto"), dpskSettings());
+                dubstep::DecodeResult decoded;
+                auto used = dubstep::Scheme::bass;
+                auto settings = dpskSettings();
+                settings.scheme = dubstep::Scheme::bass;
+                expect (dubstep::decodeAnyScheme (encoded, 44100.0, settings, decoded, used).wasOk());
+                expect (used == dubstep::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("auto"));
+            }
+        }
+
         juce::AudioBuffer<float> encodeOrFail (const juce::AudioBuffer<float>& track, double rate,
                                                const Bytes& payload, const dubstep::Settings& settings)
         {

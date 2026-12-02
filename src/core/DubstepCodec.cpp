@@ -1,5 +1,8 @@
 #include "DubstepCodec.h"
 
+#include "DpskCodec.h"
+#include "MultibandCodec.h"
+
 #include <juce_dsp/juce_dsp.h>
 
 #include <algorithm>
@@ -69,10 +72,64 @@ namespace dubstep
         }
     }
 
+    juce::String schemeName (Scheme scheme)
+    {
+        switch (scheme)
+        {
+            case Scheme::multiband: return "multiband";
+            case Scheme::dpsk:      return "dpsk";
+            case Scheme::bass:      break;
+        }
+
+        return "bass";
+    }
+
+    int bitsPerSymbol (Scheme scheme)
+    {
+        switch (scheme)
+        {
+            case Scheme::multiband: return multiband::numBands;
+            case Scheme::dpsk:      return dpsk::bitsPerSymbol;
+            case Scheme::bass:      break;
+        }
+
+        return 1;
+    }
+
+    int payloadCapacity (std::int64_t numSamples, const Settings& settings, double sampleRate)
+    {
+        switch (settings.scheme)
+        {
+            case Scheme::multiband: return multiband::payloadCapacity (numSamples, settings.symbolLength, sampleRate);
+            case Scheme::dpsk:      return dpsk::payloadCapacity (numSamples, settings.symbolLength, sampleRate);
+            case Scheme::bass:      break;
+        }
+
+        return payloadCapacity (numSamples, settings.symbolLength);
+    }
+
+    std::int64_t encodedLength (int payloadBytes, const Settings& settings, double sampleRate)
+    {
+        switch (settings.scheme)
+        {
+            case Scheme::multiband: return multiband::encodedLength (payloadBytes, settings.symbolLength, sampleRate);
+            case Scheme::dpsk:      return dpsk::encodedLength (payloadBytes, settings.symbolLength, sampleRate);
+            case Scheme::bass:      break;
+        }
+
+        return ((std::int64_t) frameOverheadBits + (std::int64_t) payloadBytes * 8) * settings.symbolLength;
+    }
+
     juce::String validate (const Settings& settings, double sampleRate)
     {
         if (! (sampleRate > 0.0))
             return "The audio has no sample rate.";
+
+        if (settings.scheme == Scheme::multiband)
+            return multiband::checkSettings (settings, sampleRate);
+
+        if (settings.scheme == Scheme::dpsk)
+            return dpsk::checkSettings (settings, sampleRate);
 
         if (settings.symbolLength < minSymbolLength || settings.symbolLength > maxSymbolLength)
             return "The symbol length must be between " + juce::String (minSymbolLength) + " and "
@@ -181,6 +238,12 @@ namespace dubstep
                          EncodeResult& result,
                          bool encrypted)
     {
+        if (settings.scheme == Scheme::multiband)
+            return multiband::encode (input, sampleRate, payload, settings, result, encrypted);
+
+        if (settings.scheme == Scheme::dpsk)
+            return dpsk::encode (input, sampleRate, payload, settings, result, encrypted);
+
         if (auto error = validate (settings, sampleRate); error.isNotEmpty())
             return juce::Result::fail (error);
 
@@ -208,10 +271,17 @@ namespace dubstep
                                        + " bytes at this symbol length; shorten the message or lower the symbol length.");
         }
 
-        // Highs per channel (channel minus its own low band) go straight to the output. The low bands are
-        // summed to mono, and that mono bassline is what carries the data.
-        result.audio.setSize (numChannels, numSamples);
-        std::vector<double> monoLow ((size_t) numSamples, 0.0);
+        // The low bands are summed to mono, and that mono bassline is what carries the data. Each channel's
+        // own low band is kept for the frame (and the fade after it), where it is crossfaded out; everywhere
+        // else the output is the input, so stereo bass after the frame is untouched.
+        const auto fade = crossfadeLength (L);
+        const auto half = fade / 2;
+        const auto frameEnd = (std::int64_t) frameSymbols * L;
+        const auto touched = (int) std::min<std::int64_t> (numSamples, frameEnd + fade);
+
+        result.audio.makeCopyOf (input);
+        juce::AudioBuffer<float> channelLows (numChannels, touched);
+        std::vector<double> monoLow ((size_t) touched, 0.0);
         std::vector<double> channel ((size_t) numSamples);
 
         for (int ch = 0; ch < numChannels; ++ch)
@@ -220,21 +290,17 @@ namespace dubstep
             std::copy (src, src + numSamples, channel.begin());
             lowPassZeroPhase (channel, settings.cutoffHz, sampleRate);
 
-            auto* dst = result.audio.getWritePointer (ch);
+            auto* low = channelLows.getWritePointer (ch);
 
-            for (int i = 0; i < numSamples; ++i)
+            for (int i = 0; i < touched; ++i)
             {
-                dst[i] = (float) (src[i] - channel[(size_t) i]);
+                low[i] = (float) channel[(size_t) i];
                 monoLow[(size_t) i] += channel[(size_t) i] / numChannels;
             }
         }
-
-        const auto fade = crossfadeLength (L);
-        const auto half = fade / 2;
-        const auto frameEnd = (std::int64_t) frameSymbols * L;
         auto polarity = [&bits] (int symbol) { return bits[(size_t) symbol] ? 1.0 : -1.0; };
 
-        for (int i = 0; i < numSamples; ++i)
+        for (int i = 0; i < touched; ++i)
         {
             double carrier = 0.0;  // -1..1: which way up the bassline is.
             double depth = 0.0;    // 0..1: how much of the modulated bassline replaces the original.
@@ -259,11 +325,12 @@ namespace dubstep
                 depth = sinceEnd < fade ? 1.0 - (sinceEnd + 0.5) / fade : 0.0;
             }
 
+            // Each channel: its highs, plus its own bass faded out by depth, plus the modulated mono bass faded in.
             const auto low = monoLow[(size_t) i];
-            const auto encodedLow = (1.0 - depth) * low + depth * carrier * (low + 1.0) * 0.5;
+            const auto modulated = carrier * (low + 1.0) * 0.5;
 
             for (int ch = 0; ch < numChannels; ++ch)
-                result.audio.getWritePointer (ch)[i] += (float) encodedLow;
+                result.audio.getWritePointer (ch)[i] += (float) (depth * (modulated - channelLows.getSample (ch, i)));
         }
 
         // The lifted bassline adds up to half of full scale, so a loud track can clip. Scaling the whole
@@ -289,6 +356,12 @@ namespace dubstep
                          const Settings& settings,
                          DecodeResult& result)
     {
+        if (settings.scheme == Scheme::multiband)
+            return multiband::decode (input, sampleRate, settings, result);
+
+        if (settings.scheme == Scheme::dpsk)
+            return dpsk::decode (input, sampleRate, settings, result);
+
         if (auto error = validate (settings, sampleRate); error.isNotEmpty())
             return juce::Result::fail (error);
 
@@ -408,5 +481,58 @@ namespace dubstep
 
         return juce::Result::fail ("No dubstep-data message found. Check that samples per bit is set to the value used "
                                    "to encode (default " + juce::String (defaultSymbolLength) + ").");
+    }
+
+    juce::Result decodeAnyScheme (const juce::AudioBuffer<float>& input,
+                                  double sampleRate,
+                                  const Settings& settings,
+                                  DecodeResult& result,
+                                  Scheme& usedScheme)
+    {
+        std::vector<Scheme> order { settings.scheme };
+
+        for (auto scheme : { Scheme::bass, Scheme::multiband, Scheme::dpsk })
+            if (scheme != settings.scheme)
+                order.push_back (scheme);
+
+        auto firstOutcome = juce::Result::ok();
+        DecodeResult firstFound;
+        auto firstFoundScheme = settings.scheme;
+        bool haveFound = false;
+
+        for (size_t i = 0; i < order.size(); ++i)
+        {
+            auto attempt = settings;
+            attempt.scheme = order[i];
+            DecodeResult decoded;
+            const auto outcome = decode (input, sampleRate, attempt, decoded);
+
+            if (outcome.wasOk() && decoded.crcOk)
+            {
+                result = std::move (decoded);
+                usedScheme = order[i];
+                return outcome;
+            }
+
+            if (outcome.wasOk() && ! haveFound)
+            {
+                firstFound = std::move (decoded);
+                firstFoundScheme = order[i];
+                haveFound = true;
+            }
+
+            if (i == 0)
+                firstOutcome = outcome;
+        }
+
+        if (haveFound)
+        {
+            result = std::move (firstFound);
+            usedScheme = firstFoundScheme;
+            return juce::Result::ok();
+        }
+
+        usedScheme = settings.scheme;
+        return firstOutcome;
     }
 }

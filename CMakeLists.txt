@@ -45,12 +45,22 @@ set_target_properties(monocypher PROPERTIES FOLDER "third_party")
 add_library(dubstep_core INTERFACE)
 
 target_sources(dubstep_core INTERFACE
+    src/core/Analysis.cpp
+    src/core/Analysis.h
     src/core/AudioFiles.cpp
     src/core/AudioFiles.h
+    src/core/Bench.cpp
+    src/core/Bench.h
     src/core/Crypto.cpp
     src/core/Crypto.h
+    src/core/DpskCodec.cpp
+    src/core/DpskCodec.h
     src/core/DubstepCodec.cpp
-    src/core/DubstepCodec.h)
+    src/core/DubstepCodec.h
+    src/core/MultibandCodec.cpp
+    src/core/MultibandCodec.h
+    src/core/Preamble.cpp
+    src/core/Preamble.h)
 
 target_include_directories(dubstep_core INTERFACE src/core)
 

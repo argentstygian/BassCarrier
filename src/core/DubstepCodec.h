@@ -37,14 +37,34 @@ namespace dubstep
     constexpr int frameOverheadBits = 48;
     constexpr int maxPayloadBytes = 0xFFFF;
 
+    enum class Scheme
+    {
+        bass,       ///< The original: flip the sign of the lifted bass below cutoffHz (this file).
+        multiband,  ///< Noise-shaped carriers in four bass bands (MultibandCodec.h).
+        dpsk        ///< Differential phase keying on the bass's own frequency bins (DpskCodec.h).
+    };
+
     struct Settings
     {
         int symbolLength = defaultSymbolLength;
-        double cutoffHz = defaultCutoffHz;
+        double cutoffHz = defaultCutoffHz;   ///< Bass scheme only.
+        Scheme scheme = Scheme::bass;
+        double strengthDb = -20.0;           ///< Multiband: carrier level against the music's band level. DPSK: phase margin, as a cosine in dB.
     };
+
+    juce::String schemeName (Scheme scheme);
+
+    /** Bits carried per symbol: 1 for bass, 4 for multiband and DPSK. */
+    int bitsPerSymbol (Scheme scheme);
 
     /** Checks the settings against a sample rate. Returns an empty string when they are usable. */
     juce::String validate (const Settings& settings, double sampleRate);
+
+    /** How many payload bytes fit in a track of numSamples samples with these settings (0 if none). */
+    int payloadCapacity (std::int64_t numSamples, const Settings& settings, double sampleRate);
+
+    /** How many samples at the start of the track a payload of this many bytes changes. */
+    std::int64_t encodedLength (int payloadBytes, const Settings& settings, double sampleRate);
 
     /** CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). The check value for "123456789" is 0x29B1. */
     std::uint16_t crc16 (const std::uint8_t* data, size_t size);
@@ -85,6 +105,7 @@ namespace dubstep
         std::int64_t startSample = 0;  ///< Where the frame starts in the file.
         float weakestMargin = 0.0f;    ///< 0..1: how one-sided the least clear bit of the frame was.
         float meanMargin = 0.0f;       ///< 0..1: the same, averaged over the frame.
+        double speedChangePercent = 0.0;  ///< DPSK only: how much faster (+) or slower the audio played than when encoded.
     };
 
     /** Finds and decodes a frame. Fails if the file is too short or no frame is found. When a frame is
@@ -93,4 +114,12 @@ namespace dubstep
                          double sampleRate,
                          const Settings& settings,
                          DecodeResult& result);
+
+    /** Tries settings.scheme first, then the other schemes, and returns the first frame whose CRC checks
+        out (or, failing that, the first frame found). usedScheme says which one it was. */
+    juce::Result decodeAnyScheme (const juce::AudioBuffer<float>& input,
+                                  double sampleRate,
+                                  const Settings& settings,
+                                  DecodeResult& result,
+                                  Scheme& usedScheme);
 }
