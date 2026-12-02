@@ -8,7 +8,7 @@ namespace
 {
     const juce::String& audioWildcard()
     {
-        static const auto wildcard = dubstep::readableFileWildcard();
+        static const auto wildcard = basscarrier::readableFileWildcard();
         return wildcard;
     }
 
@@ -87,11 +87,11 @@ void EncodePanel::loadTrack (const juce::File& file)
     runInBackground (pool, this,
         [file]
         {
-            auto audio = std::make_shared<dubstep::LoadedAudio>();
-            auto result = dubstep::loadAudioFile (file, *audio);
-            return std::pair { result, std::shared_ptr<const dubstep::LoadedAudio> (audio) };
+            auto audio = std::make_shared<basscarrier::LoadedAudio>();
+            auto result = basscarrier::loadAudioFile (file, *audio);
+            return std::pair { result, std::shared_ptr<const basscarrier::LoadedAudio> (audio) };
         },
-        [this, file] (const std::pair<juce::Result, std::shared_ptr<const dubstep::LoadedAudio>>& loaded)
+        [this, file] (const std::pair<juce::Result, std::shared_ptr<const basscarrier::LoadedAudio>>& loaded)
         {
             if (file != trackFile)
                 return;  // Another track was chosen meanwhile.
@@ -107,7 +107,7 @@ void EncodePanel::loadTrack (const juce::File& file)
             else
             {
                 track = loaded.second;
-                trackInfo.setText (dubstep::formatDuration (track->lengthInSeconds()) + "  |  "
+                trackInfo.setText (basscarrier::formatDuration (track->lengthInSeconds()) + "  |  "
                                        + juce::String ((int) track->sampleRate) + " Hz  |  "
                                        + juce::String (track->buffer.getNumChannels()) + " channel(s)  |  " + track->formatName,
                                    juce::dontSendNotification);
@@ -123,26 +123,26 @@ void EncodePanel::loadTrack (const juce::File& file)
 void EncodePanel::updateCapacity()
 {
     const auto protect = passwordEditor.getText().isNotEmpty();
-    const auto bytes = (int) messageBytes().size() + (protect ? dubstep::crypto::overheadBytes : 0);
+    const auto bytes = (int) messageBytes().size() + (protect ? basscarrier::crypto::overheadBytes : 0);
     const auto settings = settingsControls.getSettings();
-    const auto passwordNote = protect ? " (" + juce::String (dubstep::crypto::overheadBytes) + " for the password)" : juce::String();
+    const auto passwordNote = protect ? " (" + juce::String (basscarrier::crypto::overheadBytes) + " for the password)" : juce::String();
     bool fits = true;
 
     if (track != nullptr)
     {
-        const auto capacity = dubstep::payloadCapacity (track->buffer.getNumSamples(), settings, track->sampleRate);
+        const auto capacity = basscarrier::payloadCapacity (track->buffer.getNumSamples(), settings, track->sampleRate);
         fits = bytes <= capacity;
         byteCount.setText (juce::String (bytes) + " / " + juce::String (capacity) + " bytes" + passwordNote,
                            juce::dontSendNotification);
 
-        const auto seconds = (double) dubstep::encodedLength (bytes, settings, track->sampleRate) / track->sampleRate;
-        capacityLabel.setText (fits ? "The message takes the first " + dubstep::formatDuration (seconds) + " of the track. "
+        const auto seconds = (double) basscarrier::encodedLength (bytes, settings, track->sampleRate) / track->sampleRate;
+        capacityLabel.setText (fits ? "The message takes the first " + basscarrier::formatDuration (seconds) + " of the track. "
                                           "The rest plays unchanged."
                                     : "Too long for this track by " + juce::String (bytes - capacity)
                                           + " bytes. Shorten it or lower the samples per symbol.",
                                juce::dontSendNotification);
 
-        if (auto error = dubstep::validate (settings, track->sampleRate); error.isNotEmpty())
+        if (auto error = basscarrier::validate (settings, track->sampleRate); error.isNotEmpty())
         {
             fits = false;
             capacityLabel.setText (error, juce::dontSendNotification);
@@ -180,7 +180,7 @@ void EncodePanel::chooseOutputAndEncode()
                               if (file.getFileExtension().isEmpty())
                                   file = file.withFileExtension ("wav");
 
-                              if (! dubstep::isWritableExtension (file.getFileExtension()))
+                              if (! basscarrier::isWritableExtension (file.getFileExtension()))
                               {
                                   setStatus (statusLabel, "Save as .wav, .flac or .aiff.", true);
                                   return;
@@ -213,24 +213,24 @@ void EncodePanel::encodeTo (const juce::File& output)
         [audio = track, payload = messageBytes(), settings, output, password]
         {
             Outcome outcome;
-            dubstep::EncodeResult encoded;
+            basscarrier::EncodeResult encoded;
             auto frame = payload;
 
             if (password.isNotEmpty())
-                outcome.result = dubstep::crypto::seal (payload, password, frame);
+                outcome.result = basscarrier::crypto::seal (payload, password, frame);
 
             // With a password, the codes are keyed too, so only the password can even find the message.
             auto keyed = settings;
 
             if (outcome.result.wasOk() && password.isNotEmpty())
-                keyed.codeKey = dubstep::crypto::codeKey (password);
+                keyed.codeKey = basscarrier::crypto::codeKey (password);
 
             if (outcome.result.wasOk())
-                outcome.result = dubstep::encode (audio->buffer, audio->sampleRate, frame, keyed, encoded,
+                outcome.result = basscarrier::encode (audio->buffer, audio->sampleRate, frame, keyed, encoded,
                                                   password.isNotEmpty());
 
             if (outcome.result.wasOk())
-                outcome.result = dubstep::writeAudioFile (output, encoded.audio, audio->sampleRate, outputBitsPerSample);
+                outcome.result = basscarrier::writeAudioFile (output, encoded.audio, audio->sampleRate, outputBitsPerSample);
 
             outcome.bitsWritten = encoded.bitsWritten;
             outcome.gainDb = encoded.gainDb;

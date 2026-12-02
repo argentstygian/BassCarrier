@@ -9,7 +9,7 @@
 #include <cmath>
 #include <complex>
 
-namespace dubstep::preamble
+namespace basscarrier::preamble
 {
     namespace
     {

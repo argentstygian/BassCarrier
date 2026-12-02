@@ -19,7 +19,7 @@
  #endif
 #endif
 
-namespace dubstep::crypto
+namespace basscarrier::crypto
 {
     namespace
     {
@@ -31,7 +31,7 @@ namespace dubstep::crypto
         constexpr std::uint32_t argonPasses = 3;
 
         /** Bound into the tag, so a sealed message can't be passed off as something else. */
-        constexpr char associatedData[] = "dubstep-data sealed message v1";
+        constexpr char associatedData[] = "basscarrier sealed message v1";
 
         bool fillRandom (std::uint8_t* data, size_t size)
         {
@@ -127,7 +127,7 @@ namespace dubstep::crypto
     std::array<std::uint8_t, 32> codeKey (const juce::String& password)
     {
         // Fixed, and different from any message salt's purpose. Part of the format.
-        static constexpr std::uint8_t salt[saltBytes] { 'd', 'u', 'b', 's', 't', 'e', 'p', '-', 'c', 'o', 'd', 'e', 's', ' ', 'v', '1' };
+        static constexpr std::uint8_t salt[saltBytes] { 'b', 'a', 's', 's', 'c', 'a', 'r', 'r', 'i', 'e', 'r', ' ', 'k', 'e', 'y', 's' };
         return deriveKey (password, salt);
     }
 }

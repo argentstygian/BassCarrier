@@ -1,13 +1,13 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include <functional>
 
 /*  Robustness bench: things that happen to audio on its way to a listener, applied to an encoded track,
     each followed by a decode. The result for each is whether the message was found, whether its CRC
     checked out, and how many payload bits came back wrong. */
-namespace dubstep::bench
+namespace basscarrier::bench
 {
     struct Attack
     {

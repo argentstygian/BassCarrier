@@ -2,7 +2,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-class DubstepDataApplication final : public juce::JUCEApplication
+class BassCarrierApplication final : public juce::JUCEApplication
 {
 public:
     const juce::String getApplicationName() override { return JUCE_APPLICATION_NAME_STRING; }
@@ -51,4 +51,4 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
 };
 
-START_JUCE_APPLICATION (DubstepDataApplication)
+START_JUCE_APPLICATION (BassCarrierApplication)

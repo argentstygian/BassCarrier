@@ -21,10 +21,10 @@
 
         magic (16) | payload length in bytes (16) | payload | CRC-16/CCITT-FALSE of length+payload (16)
 
-    The magic is 0xDB57 for a plain message and 0xDB5E for a password-protected one, whose payload is a
+    The magic is 0xBA55 for a plain message and 0xBA5E for a password-protected one, whose payload is a
     sealed message (see Crypto.h). The decoder finds the symbol grid and the magic on its own, so audio that has been delayed, padded
     or phase-inverted still decodes. After the frame the original bassline plays through unchanged. */
-namespace dubstep
+namespace basscarrier
 {
     /** Samples per bit, as in the original tool: about 8 bits per second at 44.1 kHz. */
     constexpr int defaultSymbolLength = 5500;

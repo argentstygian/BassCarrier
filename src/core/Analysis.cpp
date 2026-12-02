@@ -1,6 +1,6 @@
 #include "Analysis.h"
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include <juce_dsp/juce_dsp.h>
 
@@ -8,7 +8,7 @@
 #include <cmath>
 #include <limits>
 
-namespace dubstep::analysis
+namespace basscarrier::analysis
 {
     namespace
     {

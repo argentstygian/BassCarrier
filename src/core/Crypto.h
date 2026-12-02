@@ -16,7 +16,7 @@
     Each message gets a fresh salt, and so a key used only once; that is why the nonce can be all zeros.
     The tag means a wrong password and a damaged or altered message are both caught, and nothing is
     shown in either case. */
-namespace dubstep::crypto
+namespace basscarrier::crypto
 {
     constexpr int saltBytes = 16;
     constexpr int tagBytes = 16;

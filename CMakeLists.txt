@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(DubstepData VERSION 2.0.0 LANGUAGES C CXX)
+project(BassCarrier VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -42,9 +42,9 @@ set_target_properties(monocypher PROPERTIES FOLDER "third_party")
 # Shared encoder/decoder. An INTERFACE library, so each executable compiles the JUCE modules
 # (and these sources) exactly once.
 # ---------------------------------------------------------------------------
-add_library(dubstep_core INTERFACE)
+add_library(basscarrier_core INTERFACE)
 
-target_sources(dubstep_core INTERFACE
+target_sources(basscarrier_core INTERFACE
     src/core/Analysis.cpp
     src/core/Analysis.h
     src/core/AudioFiles.cpp
@@ -59,57 +59,57 @@ target_sources(dubstep_core INTERFACE
     src/core/Detect.h
     src/core/DpskCodec.cpp
     src/core/DpskCodec.h
-    src/core/DubstepCodec.cpp
-    src/core/DubstepCodec.h
+    src/core/Codec.cpp
+    src/core/Codec.h
     src/core/MultibandCodec.cpp
     src/core/MultibandCodec.h
     src/core/Preamble.cpp
     src/core/Preamble.h)
 
-target_include_directories(dubstep_core INTERFACE src/core)
+target_include_directories(basscarrier_core INTERFACE src/core)
 
-target_link_libraries(dubstep_core INTERFACE
+target_link_libraries(basscarrier_core INTERFACE
     juce::juce_audio_formats
     juce::juce_dsp
     monocypher)
 
-target_compile_definitions(dubstep_core INTERFACE
-    DUBSTEP_DATA_VERSION="${PROJECT_VERSION}"
+target_compile_definitions(basscarrier_core INTERFACE
+    BASSCARRIER_VERSION="${PROJECT_VERSION}"
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0)
 
 if(MSVC)
-    target_compile_options(dubstep_core INTERFACE /utf-8)
+    target_compile_options(basscarrier_core INTERFACE /utf-8)
 endif()
 
-set(DUBSTEP_JUCE_FLAGS
+set(BASSCARRIER_JUCE_FLAGS
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags)
 
 # ---------------------------------------------------------------------------
-# Command-line tool: dubstep-data encode | decode | capacity
+# Command-line tool: basscarrier encode | decode | capacity
 # ---------------------------------------------------------------------------
-juce_add_console_app(dubstep_data_cli
-    PRODUCT_NAME "dubstep-data")
+juce_add_console_app(basscarrier_cli
+    PRODUCT_NAME "basscarrier")
 
-target_sources(dubstep_data_cli PRIVATE
+target_sources(basscarrier_cli PRIVATE
     src/cli/Main.cpp
     src/cli/PlatformConsole.cpp
     src/cli/PlatformConsole.h)
 
-target_link_libraries(dubstep_data_cli PRIVATE dubstep_core ${DUBSTEP_JUCE_FLAGS})
-set_target_properties(dubstep_data_cli PROPERTIES OUTPUT_NAME "dubstep-data")
+target_link_libraries(basscarrier_cli PRIVATE basscarrier_core ${BASSCARRIER_JUCE_FLAGS})
+set_target_properties(basscarrier_cli PROPERTIES OUTPUT_NAME "basscarrier")
 
 # ---------------------------------------------------------------------------
 # Desktop app
 # ---------------------------------------------------------------------------
-juce_add_gui_app(dubstep_data_gui
-    PRODUCT_NAME "Dubstep Data"
+juce_add_gui_app(basscarrier_gui
+    PRODUCT_NAME "BassCarrier"
     COMPANY_NAME "argentstygian"
-    BUNDLE_ID "io.github.argentstygian.dubstepdata"
+    BUNDLE_ID "io.github.argentstygian.basscarrier"
     VERSION ${PROJECT_VERSION})
 
-target_sources(dubstep_data_gui PRIVATE
+target_sources(basscarrier_gui PRIVATE
     src/gui/Background.h
     src/gui/CodecSettingsControls.cpp
     src/gui/CodecSettingsControls.h
@@ -124,27 +124,27 @@ target_sources(dubstep_data_gui PRIVATE
     src/gui/Player.cpp
     src/gui/Player.h)
 
-target_include_directories(dubstep_data_gui PRIVATE src/gui)
+target_include_directories(basscarrier_gui PRIVATE src/gui)
 
-target_compile_definitions(dubstep_data_gui PRIVATE
-    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:dubstep_data_gui,JUCE_PRODUCT_NAME>"
-    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:dubstep_data_gui,JUCE_VERSION>")
+target_compile_definitions(basscarrier_gui PRIVATE
+    JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:basscarrier_gui,JUCE_PRODUCT_NAME>"
+    JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:basscarrier_gui,JUCE_VERSION>")
 
-target_link_libraries(dubstep_data_gui PRIVATE
-    dubstep_core
+target_link_libraries(basscarrier_gui PRIVATE
+    basscarrier_core
     juce::juce_audio_utils
     juce::juce_gui_basics
-    ${DUBSTEP_JUCE_FLAGS})
+    ${BASSCARRIER_JUCE_FLAGS})
 
 # ---------------------------------------------------------------------------
 # Tests
 # ---------------------------------------------------------------------------
 enable_testing()
 
-juce_add_console_app(dubstep_data_tests
-    PRODUCT_NAME "dubstep-data-tests")
+juce_add_console_app(basscarrier_tests
+    PRODUCT_NAME "basscarrier-tests")
 
-target_sources(dubstep_data_tests PRIVATE tests/CodecTests.cpp)
-target_link_libraries(dubstep_data_tests PRIVATE dubstep_core ${DUBSTEP_JUCE_FLAGS})
+target_sources(basscarrier_tests PRIVATE tests/CodecTests.cpp)
+target_link_libraries(basscarrier_tests PRIVATE basscarrier_core ${BASSCARRIER_JUCE_FLAGS})
 
-add_test(NAME codec COMMAND dubstep_data_tests)
+add_test(NAME codec COMMAND basscarrier_tests)

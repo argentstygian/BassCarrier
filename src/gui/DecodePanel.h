@@ -17,7 +17,7 @@ public:
 
     /** Decodes a file this app just encoded: shows its scheme and symbol length, and a non-empty password
         replaces the one in the password field. */
-    void decodeEncodedFile (const juce::File& file, const dubstep::Settings& settings, const juce::String& password);
+    void decodeEncodedFile (const juce::File& file, const basscarrier::Settings& settings, const juce::String& password);
 
     void refreshPlayButtons();
 

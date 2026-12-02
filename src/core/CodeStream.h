@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <optional>
 
-namespace dubstep
+namespace basscarrier
 {
     /** A 256-bit key for the codes that say where and how the bits are hidden. Derived from a password
         (crypto::codeKey), it makes a message impossible to find, not just to read, without the password. */

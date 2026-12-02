@@ -2,7 +2,7 @@
 
 #include <limits>
 
-namespace dubstep
+namespace basscarrier
 {
     namespace
     {

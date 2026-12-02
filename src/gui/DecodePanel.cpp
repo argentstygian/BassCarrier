@@ -29,13 +29,13 @@ namespace
         return text;
     }
 
-    juce::String displayName (dubstep::Scheme scheme)
+    juce::String displayName (basscarrier::Scheme scheme)
     {
         switch (scheme)
         {
-            case dubstep::Scheme::dpsk:      return "DPSK";
-            case dubstep::Scheme::multiband: return "Multiband";
-            case dubstep::Scheme::bass:      break;
+            case basscarrier::Scheme::dpsk:      return "DPSK";
+            case basscarrier::Scheme::multiband: return "Multiband";
+            case basscarrier::Scheme::bass:      break;
         }
 
         return "Classic bass";
@@ -79,7 +79,7 @@ DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
     refreshPlayButtons();
 }
 
-void DecodePanel::decodeEncodedFile (const juce::File& newFile, const dubstep::Settings& settings, const juce::String& password)
+void DecodePanel::decodeEncodedFile (const juce::File& newFile, const basscarrier::Settings& settings, const juce::String& password)
 {
     settingsControls.setSettings (settings.scheme, settings.symbolLength);
 
@@ -99,7 +99,7 @@ void DecodePanel::decodeFile (const juce::File& newFile)
 
 void DecodePanel::chooseFile()
 {
-    chooser = std::make_unique<juce::FileChooser> ("Choose an encoded track", file, dubstep::readableFileWildcard());
+    chooser = std::make_unique<juce::FileChooser> ("Choose an encoded track", file, basscarrier::readableFileWildcard());
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                           [this] (const juce::FileChooser& fc)
                           {
@@ -125,8 +125,8 @@ void DecodePanel::startDecode()
     {
         juce::Result result = juce::Result::ok();
         juce::Result decrypted = juce::Result::ok();  ///< Whether an encrypted payload could be opened.
-        dubstep::DecodeResult decoded;
-        dubstep::Scheme scheme = dubstep::Scheme::dpsk;
+        basscarrier::DecodeResult decoded;
+        basscarrier::Scheme scheme = basscarrier::Scheme::dpsk;
         double sampleRate = 0.0;
     };
 
@@ -137,15 +137,15 @@ void DecodePanel::startDecode()
          password = passwordEditor.getText()]
         {
             Outcome outcome;
-            dubstep::LoadedAudio audio;
-            outcome.result = dubstep::loadAudioFile (source, audio);
+            basscarrier::LoadedAudio audio;
+            outcome.result = basscarrier::loadAudioFile (source, audio);
             outcome.scheme = settings.scheme;
 
-            auto attempt = [&] (const dubstep::Settings& s, dubstep::DecodeResult& d, dubstep::Scheme& used)
+            auto attempt = [&] (const basscarrier::Settings& s, basscarrier::DecodeResult& d, basscarrier::Scheme& used)
             {
                 used = s.scheme;
-                return autoDetect ? dubstep::decodeAnyScheme (audio.buffer, audio.sampleRate, s, d, used)
-                                  : dubstep::decode (audio.buffer, audio.sampleRate, s, d);
+                return autoDetect ? basscarrier::decodeAnyScheme (audio.buffer, audio.sampleRate, s, d, used)
+                                  : basscarrier::decode (audio.buffer, audio.sampleRate, s, d);
             };
 
             // With a password, look with the codes it keys first (a protected message), then with the public
@@ -157,13 +157,13 @@ void DecodePanel::startDecode()
                 if (password.isNotEmpty())
                 {
                     auto keyed = settings;
-                    keyed.codeKey = dubstep::crypto::codeKey (password);
+                    keyed.codeKey = basscarrier::crypto::codeKey (password);
                     found = attempt (keyed, outcome.decoded, outcome.scheme);
                 }
 
                 if (found.failed() || ! outcome.decoded.crcOk)
                 {
-                    dubstep::DecodeResult plain;
+                    basscarrier::DecodeResult plain;
                     auto plainScheme = settings.scheme;
                     const auto plainFound = attempt (settings, plain, plainScheme);
 
@@ -192,7 +192,7 @@ void DecodePanel::startDecode()
                     outcome.decrypted = juce::Result::fail ("Found an encrypted message, but its checksum is wrong, "
                                                             "so it is damaged and can't be decrypted.");
                 else
-                    outcome.decrypted = dubstep::crypto::open (decoded.payload, password, plain);
+                    outcome.decrypted = basscarrier::crypto::open (decoded.payload, password, plain);
 
                 decoded.payload = std::move (plain);
             }
@@ -226,7 +226,7 @@ void DecodePanel::startDecode()
                       << (decoded.speedChangePercent > 0.0 ? "fast" : "slow");
 
             statsLabel.setText (displayName (outcome.scheme) + "  |  starts at "
-                                    + dubstep::formatDuration ((double) decoded.startSample / outcome.sampleRate)
+                                    + basscarrier::formatDuration ((double) decoded.startSample / outcome.sampleRate)
                                     + speed + (decoded.encrypted ? "  |  encrypted" : "")
                                     + (decoded.inverted ? "  |  phase-inverted" : "") + "  |  weakest bit "
                                     + juce::String (juce::roundToInt (decoded.weakestMargin * 100.0f)) + "%, average "
@@ -349,7 +349,7 @@ void DecodePanel::resized()
 
 bool DecodePanel::isInterestedInFileDrag (const juce::StringArray& files)
 {
-    static const auto extensions = dubstep::readableFileWildcard().removeCharacters ("*");
+    static const auto extensions = basscarrier::readableFileWildcard().removeCharacters ("*");
     return ! busy && files.size() == 1 && juce::File (files[0]).hasFileExtension (extensions);
 }
 

@@ -8,7 +8,7 @@
 #include <cmath>
 #include <complex>
 
-namespace dubstep::dpsk
+namespace basscarrier::dpsk
 {
     namespace
     {
@@ -431,7 +431,7 @@ namespace dubstep::dpsk
         const auto maxStart = std::min<std::int64_t> ((std::int64_t) (multiband::maxStartSeconds * sampleRate), numSamples - minimum);
         const Bins bins (L, sampleRate);
 
-        juce::String failure = "No DPSK dubstep-data message found. Check that samples per symbol is set to the value "
+        juce::String failure = "No DPSK BassCarrier message found. Check that samples per symbol is set to the value "
                                "used to encode (default " + juce::String (schemeDefaultSymbolLength (Scheme::dpsk))
                                + "), and give the password if there is one: without it a protected message can't be found.";
 

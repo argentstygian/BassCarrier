@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include <cstdint>
 #include <vector>
@@ -13,10 +13,10 @@
     every lag, how many preamble correlations have their known sign: at the true start informed embedding
     put all of them there, elsewhere they are coin flips. A count rather than a sum, because bass is tonal
     and one loud note would otherwise outvote everything else. */
-namespace dubstep::preamble
+namespace basscarrier::preamble
 {
-    constexpr std::uint16_t plainMagic = 0xDB57;
-    constexpr std::uint16_t encryptedMagic = 0xDB5E;
+    constexpr std::uint16_t plainMagic = 0xBA55;
+    constexpr std::uint16_t encryptedMagic = 0xBA5E;
 
     /** Length of one preamble symbol: 1/16 s, or the data symbol length if that is shorter. */
     int symbolLength (int dataSymbolLength, double sampleRate);

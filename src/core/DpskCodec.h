@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 /*  The DPSK scheme: differential phase-shift keying on the bass's own frequency bins, OFDM style.
 
@@ -31,7 +31,7 @@
 
     Layout: the multiband preamble (Preamble.h) for finding the start, one reference symbol, then the
     frame (magic | length | payload | CRC) four bits per symbol. */
-namespace dubstep::dpsk
+namespace basscarrier::dpsk
 {
     constexpr int bitsPerSymbol = 4;
     constexpr double lowHz = 50.0;

@@ -8,7 +8,7 @@
 #include <bit>
 #include <cmath>
 
-namespace dubstep::bench
+namespace basscarrier::bench
 {
     namespace
     {

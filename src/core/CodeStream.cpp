@@ -2,7 +2,7 @@
 
 #include <monocypher.h>
 
-namespace dubstep
+namespace basscarrier
 {
     CodeStream::CodeStream (const std::optional<CodeKey>& k, juce::int64 publicSeed, std::uint8_t purpose,
                             std::uint32_t a, std::uint32_t b)

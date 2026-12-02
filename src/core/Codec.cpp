@@ -1,4 +1,4 @@
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include "DpskCodec.h"
 #include "MultibandCodec.h"
@@ -11,12 +11,12 @@
 #include <numeric>
 #include <optional>
 
-namespace dubstep
+namespace basscarrier
 {
     namespace
     {
-        constexpr std::uint16_t frameMagic = 0xDB57;
-        constexpr std::uint16_t encryptedFrameMagic = 0xDB5E;
+        constexpr std::uint16_t frameMagic = 0xBA55;
+        constexpr std::uint16_t encryptedFrameMagic = 0xBA5E;
         constexpr int filterOrder = 4;
 
         /** The decoder lines up its symbol grid using only this many symbols from the start of the file,
@@ -548,7 +548,7 @@ namespace dubstep
             return juce::Result::ok();
         }
 
-        return juce::Result::fail ("No dubstep-data message found. Check that samples per bit is set to the value used "
+        return juce::Result::fail ("No BassCarrier message found. Check that samples per bit is set to the value used "
                                    "to encode (default " + juce::String (defaultSymbolLength) + "), and give the password "
                                    "if there is one: without it a protected message can't be found.");
     }

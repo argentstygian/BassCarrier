@@ -4,7 +4,7 @@
 #include "Crypto.h"
 #include "Detect.h"
 #include "DpskCodec.h"
-#include "DubstepCodec.h"
+#include "Codec.h"
 #include "MultibandCodec.h"
 
 #include <juce_core/juce_core.h>
@@ -68,35 +68,35 @@ namespace
     class CodecTests final : public juce::UnitTest
     {
     public:
-        CodecTests() : juce::UnitTest ("dubstep-data codec", "dubstep") {}
+        CodecTests() : juce::UnitTest ("basscarrier codec", "basscarrier") {}
 
         void runTest() override
         {
             beginTest ("CRC-16/CCITT-FALSE check value");
             {
                 const auto check = bytesOf ("123456789");
-                expectEquals ((int) dubstep::crc16 (check.data(), check.size()), 0x29B1);
+                expectEquals ((int) basscarrier::crc16 (check.data(), check.size()), 0x29B1);
             }
 
             beginTest ("Frame size and capacity");
             {
-                expectEquals ((int) dubstep::buildFrameBits ({}).size(), dubstep::frameOverheadBits);
-                expectEquals ((int) dubstep::buildFrameBits (bytesOf ("abc")).size(), dubstep::frameOverheadBits + 24);
-                expectEquals (dubstep::payloadCapacity (5500 * 48, 5500), 0);
-                expectEquals (dubstep::payloadCapacity (5500 * 56, 5500), 1);
-                expectEquals (dubstep::payloadCapacity (5500 * 56 - 1, 5500), 0);
+                expectEquals ((int) basscarrier::buildFrameBits ({}).size(), basscarrier::frameOverheadBits);
+                expectEquals ((int) basscarrier::buildFrameBits (bytesOf ("abc")).size(), basscarrier::frameOverheadBits + 24);
+                expectEquals (basscarrier::payloadCapacity (5500 * 48, 5500), 0);
+                expectEquals (basscarrier::payloadCapacity (5500 * 56, 5500), 1);
+                expectEquals (basscarrier::payloadCapacity (5500 * 56 - 1, 5500), 0);
             }
 
             const auto message = Bytes { 0xFF, 0x80, 'H', 'e', 'l', 'l', 'o', ' ', 0xE2, 0x99, 0xAB, 0x00, '!' };
 
             for (double rate : { 44100.0, 48000.0 })
                 for (int channels : { 1, 2 })
-                    for (int symbol : { 5500, 2205, dubstep::minSymbolLength })
+                    for (int symbol : { 5500, 2205, basscarrier::minSymbolLength })
                     {
                         beginTest ("Round trip: " + juce::String ((int) rate) + " Hz, " + juce::String (channels)
                                    + " ch, " + juce::String (symbol) + " samples per bit");
                         const auto track = makeTrack (channels, rate, 1.0 + (double) symbol * (48 + 8 * 13) / rate);
-                        expectRoundTrip (track, rate, message, { symbol, dubstep::defaultCutoffHz });
+                        expectRoundTrip (track, rate, message, { symbol, basscarrier::defaultCutoffHz });
                     }
 
             beginTest ("Empty message");
@@ -147,9 +147,9 @@ namespace
 
             beginTest ("Loud track is turned down, not clipped");
             {
-                dubstep::EncodeResult result;
+                basscarrier::EncodeResult result;
                 const auto track = makeTrack (2, 44100.0, 20.0, 1.4f);
-                expect (dubstep::encode (track, 44100.0, bytesOf ("loud"), {}, result).wasOk());
+                expect (basscarrier::encode (track, 44100.0, bytesOf ("loud"), {}, result).wasOk());
                 expect (result.gainDb < 0.0f);
                 expect (result.audio.getMagnitude (0, result.audio.getNumSamples()) <= 1.0f);
             }
@@ -162,10 +162,10 @@ namespace
                 for (auto [ext, bits] : { std::pair { ".wav", 16 }, std::pair { ".flac", 24 }, std::pair { ".aiff", 24 } })
                 {
                     juce::TemporaryFile temp (ext);
-                    expect (dubstep::writeAudioFile (temp.getFile(), encoded, 44100.0, bits).wasOk(), ext);
+                    expect (basscarrier::writeAudioFile (temp.getFile(), encoded, 44100.0, bits).wasOk(), ext);
 
-                    dubstep::LoadedAudio loaded;
-                    expect (dubstep::loadAudioFile (temp.getFile(), loaded).wasOk(), ext);
+                    basscarrier::LoadedAudio loaded;
+                    expect (basscarrier::loadAudioFile (temp.getFile(), loaded).wasOk(), ext);
                     expectEquals (loaded.sampleRate, 44100.0);
                     expectEquals (loaded.buffer.getNumSamples(), encoded.getNumSamples());
 
@@ -195,8 +195,8 @@ namespace
                         writer->writeFromAudioSampleBuffer (encoded, 0, encoded.getNumSamples());
                 }
 
-                dubstep::LoadedAudio loaded;
-                expect (dubstep::loadAudioFile (temp.getFile(), loaded).wasOk());
+                basscarrier::LoadedAudio loaded;
+                expect (basscarrier::loadAudioFile (temp.getFile(), loaded).wasOk());
                 const auto decoded = decodeOrFail (loaded.buffer, loaded.sampleRate, {});
                 expect (decoded.payload == bytesOf ("survives lossy"));
                 expect (decoded.crcOk);
@@ -205,24 +205,24 @@ namespace
 
             beginTest ("Track too short");
             {
-                dubstep::EncodeResult result;
-                const auto outcome = dubstep::encode (makeTrack (1, 44100.0, 5.0), 44100.0, bytesOf ("too long for this"), {}, result);
+                basscarrier::EncodeResult result;
+                const auto outcome = basscarrier::encode (makeTrack (1, 44100.0, 5.0), 44100.0, bytesOf ("too long for this"), {}, result);
                 expect (outcome.failed());
                 expect (outcome.getErrorMessage().contains ("room for"));
             }
 
             beginTest ("Plain track has no message");
             {
-                dubstep::DecodeResult result;
-                const auto outcome = dubstep::decode (makeTrack (2, 44100.0, 30.0), 44100.0, {}, result);
+                basscarrier::DecodeResult result;
+                const auto outcome = basscarrier::decode (makeTrack (2, 44100.0, 30.0), 44100.0, {}, result);
                 expect (outcome.failed() || ! result.crcOk);
             }
 
             beginTest ("Wrong symbol length finds nothing");
             {
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 30.0), 44100.0, bytesOf ("mismatch"), {});
-                dubstep::DecodeResult result;
-                const auto outcome = dubstep::decode (encoded, 44100.0, { 4000, dubstep::defaultCutoffHz }, result);
+                basscarrier::DecodeResult result;
+                const auto outcome = basscarrier::decode (encoded, 44100.0, { 4000, basscarrier::defaultCutoffHz }, result);
                 expect (outcome.failed() || ! result.crcOk);
             }
 
@@ -230,57 +230,57 @@ namespace
             {
                 const auto plain = bytesOf ("Gr\xc3\xbc\xc3\x9f" "e, secret bassline");
                 Bytes sealedA, sealedB, opened;
-                expect (dubstep::crypto::seal (plain, "correct horse", sealedA).wasOk());
-                expect (dubstep::crypto::seal (plain, "correct horse", sealedB).wasOk());
-                expectEquals ((int) sealedA.size(), (int) plain.size() + dubstep::crypto::overheadBytes);
+                expect (basscarrier::crypto::seal (plain, "correct horse", sealedA).wasOk());
+                expect (basscarrier::crypto::seal (plain, "correct horse", sealedB).wasOk());
+                expectEquals ((int) sealedA.size(), (int) plain.size() + basscarrier::crypto::overheadBytes);
                 expect (sealedA != sealedB, "two seals of the same message should differ");
                 expect (std::search (sealedA.begin(), sealedA.end(), plain.begin() + 8, plain.end()) == sealedA.end(),
                         "plaintext visible in the sealed message");
 
-                expect (dubstep::crypto::open (sealedA, "correct horse", opened).wasOk());
+                expect (basscarrier::crypto::open (sealedA, "correct horse", opened).wasOk());
                 expect (opened == plain);
 
                 Bytes emptySealed, emptyOpened;
-                expect (dubstep::crypto::seal ({}, "pw", emptySealed).wasOk());
-                expect (dubstep::crypto::open (emptySealed, "pw", emptyOpened).wasOk());
+                expect (basscarrier::crypto::seal ({}, "pw", emptySealed).wasOk());
+                expect (basscarrier::crypto::open (emptySealed, "pw", emptyOpened).wasOk());
                 expect (emptyOpened.empty());
             }
 
             beginTest ("Sealing: wrong, missing or empty passwords and tampering are refused");
             {
                 Bytes sealed, opened;
-                expect (dubstep::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
-                expect (dubstep::crypto::open (sealed, "wrong", opened).failed());
-                expect (dubstep::crypto::open (sealed, "", opened).failed());
-                expect (dubstep::crypto::seal (bytesOf ("x"), "", sealed).failed());
+                expect (basscarrier::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
+                expect (basscarrier::crypto::open (sealed, "wrong", opened).failed());
+                expect (basscarrier::crypto::open (sealed, "", opened).failed());
+                expect (basscarrier::crypto::seal (bytesOf ("x"), "", sealed).failed());
 
-                expect (dubstep::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
+                expect (basscarrier::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
 
-                for (size_t i : { (size_t) 0, (size_t) dubstep::crypto::saltBytes, sealed.size() - 1 })
+                for (size_t i : { (size_t) 0, (size_t) basscarrier::crypto::saltBytes, sealed.size() - 1 })
                 {
                     auto tampered = sealed;
                     tampered[i] ^= 0x01;
-                    expect (dubstep::crypto::open (tampered, "right", opened).failed(), "flipped byte " + juce::String ((int) i));
+                    expect (basscarrier::crypto::open (tampered, "right", opened).failed(), "flipped byte " + juce::String ((int) i));
                 }
 
-                expect (dubstep::crypto::open (Bytes (10, 0), "right", opened).failed());
+                expect (basscarrier::crypto::open (Bytes (10, 0), "right", opened).failed());
             }
 
             beginTest ("Encrypted frame round trip through audio");
             {
                 const auto plain = bytesOf ("meet at the drop");
                 Bytes sealed, opened;
-                expect (dubstep::crypto::seal (plain, "bass", sealed).wasOk());
+                expect (basscarrier::crypto::seal (plain, "bass", sealed).wasOk());
 
-                dubstep::EncodeResult encoded;
-                const auto outcome = dubstep::encode (makeTrack (2, 44100.0, 60.0), 44100.0, sealed, {}, encoded, true);
+                basscarrier::EncodeResult encoded;
+                const auto outcome = basscarrier::encode (makeTrack (2, 44100.0, 60.0), 44100.0, sealed, {}, encoded, true);
                 expect (outcome.wasOk(), outcome.getErrorMessage());
 
                 const auto decoded = decodeOrFail (encoded.audio, 44100.0, {});
                 expect (decoded.encrypted);
                 expect (decoded.crcOk);
                 expect (decoded.payload == sealed);
-                expect (dubstep::crypto::open (decoded.payload, "bass", opened).wasOk());
+                expect (basscarrier::crypto::open (decoded.payload, "bass", opened).wasOk());
                 expect (opened == plain);
 
                 const auto plainFrame = decodeOrFail (encodeOrFail (makeTrack (2, 44100.0, 30.0), 44100.0, plain, {}), 44100.0, {});
@@ -290,20 +290,20 @@ namespace
             beginTest ("Analysis: identical and level-shifted files");
             {
                 const auto track = makeTrack (2, 44100.0, 10.0);
-                dubstep::analysis::QualityReport report;
-                expect (dubstep::analysis::compare (track, track, 44100.0, report).wasOk());
+                basscarrier::analysis::QualityReport report;
+                expect (basscarrier::analysis::compare (track, track, 44100.0, report).wasOk());
                 expect (std::isinf (report.snrDb) && report.snrDb > 0, "identical files should have infinite SNR");
                 expectWithinAbsoluteError (report.levelChangeDb, 0.0, 1.0e-6);
                 expectWithinAbsoluteError (report.lsdDb, 0.0, 1.0e-6);
 
                 auto quieter = track;
                 quieter.applyGain (0.5f);
-                expect (dubstep::analysis::compare (track, quieter, 44100.0, report).wasOk());
+                expect (basscarrier::analysis::compare (track, quieter, 44100.0, report).wasOk());
                 expectWithinAbsoluteError (report.levelChangeDb, -6.02, 0.01);
                 expect (report.snrDb > 100.0, "a pure gain change isn't distortion; SNR " + juce::String (report.snrDb));
 
                 juce::AudioBuffer<float> shorter (2, 1000);
-                expect (dubstep::analysis::compare (track, shorter, 44100.0, report).failed());
+                expect (basscarrier::analysis::compare (track, shorter, 44100.0, report).failed());
             }
 
             beginTest ("Analysis: known noise level and SNR");
@@ -321,8 +321,8 @@ namespace
                     added += (double) n * n;
                 }
 
-                dubstep::analysis::QualityReport report;
-                expect (dubstep::analysis::compare (track, noisy, 44100.0, report).wasOk());
+                basscarrier::analysis::QualityReport report;
+                expect (basscarrier::analysis::compare (track, noisy, 44100.0, report).wasOk());
                 expectWithinAbsoluteError (report.snrDb, 10.0 * std::log10 (signal / added), 0.2);
                 expectWithinAbsoluteError (report.errorRmsDb, 10.0 * std::log10 (added / noisy.getNumSamples()), 0.2);
             }
@@ -336,7 +336,7 @@ namespace
                     for (int i = 0; i < sine.getNumSamples(); ++i)
                         sine.setSample (0, i, (float) (0.1 * std::sin (juce::MathConstants<double>::twoPi * 997.0 * i / rate)));
 
-                    expectWithinAbsoluteError (dubstep::analysis::integratedLoudness (sine, rate), -23.01, 0.1);
+                    expectWithinAbsoluteError (basscarrier::analysis::integratedLoudness (sine, rate), -23.01, 0.1);
                 }
             }
 
@@ -344,18 +344,18 @@ namespace
             {
                 const auto payload = bytesOf ("bench");
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 20.0), 44100.0, payload, {});
-                const dubstep::bench::Decoder decoder = [] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                const basscarrier::bench::Decoder decoder = [] (const juce::AudioBuffer<float>& audio, double rate, basscarrier::DecodeResult& out)
                 {
-                    return dubstep::decode (audio, rate, {}, out);
+                    return basscarrier::decode (audio, rate, {}, out);
                 };
 
-                const auto attacks = dubstep::bench::standardAttacks();
-                expect (dubstep::bench::run (attacks[0], encoded, 44100.0, payload, decoder).exact());
-                expect (dubstep::bench::run (attacks[1], encoded, 44100.0, payload, decoder).exact());
+                const auto attacks = basscarrier::bench::standardAttacks();
+                expect (basscarrier::bench::run (attacks[0], encoded, 44100.0, payload, decoder).exact());
+                expect (basscarrier::bench::run (attacks[1], encoded, 44100.0, payload, decoder).exact());
 
                 auto wrong = payload;
                 wrong[0] ^= 0x05;
-                const auto mismatch = dubstep::bench::run (attacks[0], encoded, 44100.0, wrong, decoder);
+                const auto mismatch = basscarrier::bench::run (attacks[0], encoded, 44100.0, wrong, decoder);
                 expect (mismatch.found && mismatch.lengthOk && mismatch.bitErrors == 2);
             }
 
@@ -363,19 +363,19 @@ namespace
 
             beginTest ("Invalid settings are refused");
             {
-                dubstep::EncodeResult result;
+                basscarrier::EncodeResult result;
                 const auto track = makeTrack (1, 44100.0, 2.0);
-                expect (dubstep::encode (track, 44100.0, {}, { 100, 100.0 }, result).failed());
-                expect (dubstep::encode (track, 44100.0, {}, { 5500, 5.0 }, result).failed());
-                expect (dubstep::encode (track, 0.0, {}, {}, result).failed());
+                expect (basscarrier::encode (track, 44100.0, {}, { 100, 100.0 }, result).failed());
+                expect (basscarrier::encode (track, 44100.0, {}, { 5500, 5.0 }, result).failed());
+                expect (basscarrier::encode (track, 0.0, {}, {}, result).failed());
             }
         }
 
     private:
-        static dubstep::Settings multibandSettings (int symbolLength = 4096)
+        static basscarrier::Settings multibandSettings (int symbolLength = 4096)
         {
-            dubstep::Settings settings;
-            settings.scheme = dubstep::Scheme::multiband;
+            basscarrier::Settings settings;
+            settings.scheme = basscarrier::Scheme::multiband;
             settings.symbolLength = symbolLength;
             return settings;
         }
@@ -385,11 +385,11 @@ namespace
             beginTest ("Multiband: capacity matches the encoded length");
             {
                 const auto settings = multibandSettings (4096);
-                const auto length = dubstep::encodedLength (20, settings, 44100.0);
-                expectEquals (dubstep::payloadCapacity (length, settings, 44100.0), 20);
-                expect (dubstep::payloadCapacity (length - 4096, settings, 44100.0) < 20);
-                expectEquals (dubstep::multiband::preambleSymbols (4096, 44100.0), 16);
-                expectEquals (dubstep::multiband::preambleSymbolLength (4096, 44100.0), 2756);
+                const auto length = basscarrier::encodedLength (20, settings, 44100.0);
+                expectEquals (basscarrier::payloadCapacity (length, settings, 44100.0), 20);
+                expect (basscarrier::payloadCapacity (length - 4096, settings, 44100.0) < 20);
+                expectEquals (basscarrier::multiband::preambleSymbols (4096, 44100.0), 16);
+                expectEquals (basscarrier::multiband::preambleSymbolLength (4096, 44100.0), 2756);
             }
 
             for (const auto rate : { 44100.0, 48000.0 })
@@ -428,12 +428,12 @@ namespace
                 const auto settings = multibandSettings();
                 const auto payload = bytesOf ("robust");
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 10.0), 44100.0, payload, settings);
-                const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                const basscarrier::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, basscarrier::DecodeResult& out)
                 {
-                    return dubstep::decode (audio, rate, settings, out);
+                    return basscarrier::decode (audio, rate, settings, out);
                 };
 
-                for (const auto& attack : dubstep::bench::standardAttacks())
+                for (const auto& attack : basscarrier::bench::standardAttacks())
                 {
                     // Phase-shifting filters, speed changes, lossy codecs and loud noise depend on strength and
                     // symbol length (and there is no timing recovery yet); the bench measures those.
@@ -441,7 +441,7 @@ namespace
                         || attack.name.startsWith ("Ogg") || attack.name.contains ("-20 dBFS"))
                         continue;
 
-                    const auto r = dubstep::bench::run (attack, encoded, 44100.0, payload, decoder);
+                    const auto r = basscarrier::bench::run (attack, encoded, 44100.0, payload, decoder);
                     expect (r.exact(), attack.name + ": " + (r.found ? juce::String (r.bitErrors) + " bit errors" : r.error));
                 }
             }
@@ -449,47 +449,47 @@ namespace
             beginTest ("Decoding tries both schemes");
             {
                 const auto track = makeTrack (2, 44100.0, 20.0);
-                const auto viaMultiband = encodeOrFail (track, 44100.0, bytesOf ("mb"), multibandSettings (dubstep::defaultSymbolLength));
+                const auto viaMultiband = encodeOrFail (track, 44100.0, bytesOf ("mb"), multibandSettings (basscarrier::defaultSymbolLength));
                 const auto viaBass = encodeOrFail (track, 44100.0, bytesOf ("bass"), {});
 
                 // Both were encoded at 5500 samples per symbol, which isn't multiband's default, so say so.
-                dubstep::Settings bassFirst;
-                bassFirst.symbolLength = dubstep::defaultSymbolLength;
+                basscarrier::Settings bassFirst;
+                bassFirst.symbolLength = basscarrier::defaultSymbolLength;
 
-                dubstep::DecodeResult decoded;
-                auto used = dubstep::Scheme::bass;
-                expect (dubstep::decodeAnyScheme (viaMultiband, 44100.0, bassFirst, decoded, used).wasOk());
-                expect (used == dubstep::Scheme::multiband && decoded.crcOk && decoded.payload == bytesOf ("mb"));
+                basscarrier::DecodeResult decoded;
+                auto used = basscarrier::Scheme::bass;
+                expect (basscarrier::decodeAnyScheme (viaMultiband, 44100.0, bassFirst, decoded, used).wasOk());
+                expect (used == basscarrier::Scheme::multiband && decoded.crcOk && decoded.payload == bytesOf ("mb"));
 
-                expect (dubstep::decodeAnyScheme (viaBass, 44100.0, multibandSettings (dubstep::defaultSymbolLength), decoded, used).wasOk());
-                expect (used == dubstep::Scheme::bass && decoded.crcOk && decoded.payload == bytesOf ("bass"));
+                expect (basscarrier::decodeAnyScheme (viaBass, 44100.0, multibandSettings (basscarrier::defaultSymbolLength), decoded, used).wasOk());
+                expect (used == basscarrier::Scheme::bass && decoded.crcOk && decoded.payload == bytesOf ("bass"));
 
                 // With default lengths each scheme uses its own: a default DPSK file is found from blank settings.
                 const auto viaDpsk = encodeOrFail (track, 44100.0, bytesOf ("dpsk"), dpskSettings (0, std::nan ("")));
-                expect (dubstep::decodeAnyScheme (viaDpsk, 44100.0, {}, decoded, used).wasOk());
-                expect (used == dubstep::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("dpsk"));
+                expect (basscarrier::decodeAnyScheme (viaDpsk, 44100.0, {}, decoded, used).wasOk());
+                expect (used == basscarrier::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("dpsk"));
             }
 
             beginTest ("Multiband: plain track has no message, bad strength is refused");
             {
-                dubstep::DecodeResult decoded;
-                const auto outcome = dubstep::decode (makeTrack (2, 44100.0, 20.0), 44100.0, multibandSettings(), decoded);
+                basscarrier::DecodeResult decoded;
+                const auto outcome = basscarrier::decode (makeTrack (2, 44100.0, 20.0), 44100.0, multibandSettings(), decoded);
                 expect (outcome.failed() || ! decoded.crcOk);
 
                 auto settings = multibandSettings();
                 settings.strengthDb = 6.0;
-                dubstep::EncodeResult result;
-                expect (dubstep::encode (makeTrack (1, 44100.0, 10.0), 44100.0, {}, settings, result).failed());
+                basscarrier::EncodeResult result;
+                expect (basscarrier::encode (makeTrack (1, 44100.0, 10.0), 44100.0, {}, settings, result).failed());
             }
 
             runDpskTests();
             runDetectTests();
         }
 
-        static dubstep::Settings dpskSettings (int symbolLength = 8192, double strengthDb = -10.0)
+        static basscarrier::Settings dpskSettings (int symbolLength = 8192, double strengthDb = -10.0)
         {
-            dubstep::Settings settings;
-            settings.scheme = dubstep::Scheme::dpsk;
+            basscarrier::Settings settings;
+            settings.scheme = basscarrier::Scheme::dpsk;
             settings.symbolLength = symbolLength;
             settings.strengthDb = strengthDb;
             return settings;
@@ -500,11 +500,11 @@ namespace
             beginTest ("DPSK: capacity matches the encoded length, short symbols are refused");
             {
                 const auto settings = dpskSettings();
-                const auto length = dubstep::encodedLength (20, settings, 44100.0);
-                expectEquals (dubstep::payloadCapacity (length, settings, 44100.0), 20);
-                expect (dubstep::payloadCapacity (length - 8192, settings, 44100.0) < 20);
-                expect (dubstep::validate (dpskSettings (1024), 44100.0).isNotEmpty());
-                expect (dubstep::validate (dpskSettings (4096), 44100.0).isEmpty());
+                const auto length = basscarrier::encodedLength (20, settings, 44100.0);
+                expectEquals (basscarrier::payloadCapacity (length, settings, 44100.0), 20);
+                expect (basscarrier::payloadCapacity (length - 8192, settings, 44100.0) < 20);
+                expect (basscarrier::validate (dpskSettings (1024), 44100.0).isNotEmpty());
+                expect (basscarrier::validate (dpskSettings (4096), 44100.0).isEmpty());
             }
 
             for (const auto rate : { 44100.0, 48000.0 })
@@ -546,19 +546,19 @@ namespace
                 const auto settings = dpskSettings();
                 const auto payload = bytesOf ("robust");
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, payload, settings);
-                const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+                const basscarrier::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, basscarrier::DecodeResult& out)
                 {
-                    return dubstep::decode (audio, rate, settings, out);
+                    return basscarrier::decode (audio, rate, settings, out);
                 };
 
-                for (const auto& attack : dubstep::bench::standardAttacks())
+                for (const auto& attack : basscarrier::bench::standardAttacks())
                 {
                     // Loud noise and low-rate Vorbis depend on strength and on the music (this synthetic track has
                     // little but one sine in the bass); the bench measures those on real tracks.
                     if (attack.name.contains ("-20 dBFS") || attack.name == "Ogg Vorbis 64 kbps")
                         continue;
 
-                    const auto r = dubstep::bench::run (attack, encoded, 44100.0, payload, decoder);
+                    const auto r = basscarrier::bench::run (attack, encoded, 44100.0, payload, decoder);
                     expect (r.exact(), attack.name + ": " + (r.found ? juce::String (r.bitErrors) + " bit errors" : r.error));
                 }
             }
@@ -569,7 +569,7 @@ namespace
                 const auto payload = bytesOf ("faster");
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, payload, settings);
 
-                for (const auto& attack : dubstep::bench::standardAttacks())
+                for (const auto& attack : basscarrier::bench::standardAttacks())
                 {
                     if (attack.name != "Speed +1%")
                         continue;
@@ -587,33 +587,33 @@ namespace
             beginTest ("Decoding finds DPSK without being told");
             {
                 const auto encoded = encodeOrFail (makeTrack (2, 44100.0, 14.0), 44100.0, bytesOf ("auto"), dpskSettings());
-                dubstep::DecodeResult decoded;
-                auto used = dubstep::Scheme::bass;
+                basscarrier::DecodeResult decoded;
+                auto used = basscarrier::Scheme::bass;
                 auto settings = dpskSettings();
-                settings.scheme = dubstep::Scheme::bass;
-                expect (dubstep::decodeAnyScheme (encoded, 44100.0, settings, decoded, used).wasOk());
-                expect (used == dubstep::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("auto"));
+                settings.scheme = basscarrier::Scheme::bass;
+                expect (basscarrier::decodeAnyScheme (encoded, 44100.0, settings, decoded, used).wasOk());
+                expect (used == basscarrier::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("auto"));
             }
         }
 
         juce::AudioBuffer<float> encodeOrFail (const juce::AudioBuffer<float>& track, double rate,
-                                               const Bytes& payload, const dubstep::Settings& settings)
+                                               const Bytes& payload, const basscarrier::Settings& settings)
         {
-            dubstep::EncodeResult result;
-            const auto outcome = dubstep::encode (track, rate, payload, settings, result);
+            basscarrier::EncodeResult result;
+            const auto outcome = basscarrier::encode (track, rate, payload, settings, result);
             expect (outcome.wasOk(), outcome.getErrorMessage());
             return result.audio;
         }
 
-        dubstep::DecodeResult decodeOrFail (const juce::AudioBuffer<float>& audio, double rate, const dubstep::Settings& settings)
+        basscarrier::DecodeResult decodeOrFail (const juce::AudioBuffer<float>& audio, double rate, const basscarrier::Settings& settings)
         {
-            dubstep::DecodeResult result;
-            const auto outcome = dubstep::decode (audio, rate, settings, result);
+            basscarrier::DecodeResult result;
+            const auto outcome = basscarrier::decode (audio, rate, settings, result);
             expect (outcome.wasOk(), outcome.getErrorMessage());
             return result;
         }
 
-        void expectRoundTrip (const juce::AudioBuffer<float>& track, double rate, const Bytes& payload, const dubstep::Settings& settings)
+        void expectRoundTrip (const juce::AudioBuffer<float>& track, double rate, const Bytes& payload, const basscarrier::Settings& settings)
         {
             const auto encoded = encodeOrFail (track, rate, payload, settings);
             const auto decoded = decodeOrFail (encoded, rate, settings);
@@ -655,8 +655,8 @@ namespace
             beginTest ("Detect: a change every N samples stands out at N; steady tones don't");
             {
                 const std::vector<double> period { 9000.0 };
-                const auto jumping = dubstep::detect::lowBand (makeTones (44100.0, 40.0, 9000), 44100.0, period);
-                const auto steady = dubstep::detect::lowBand (makeTones (44100.0, 40.0, 0), 44100.0, period);
+                const auto jumping = basscarrier::detect::lowBand (makeTones (44100.0, 40.0, 9000), 44100.0, period);
+                const auto steady = basscarrier::detect::lowBand (makeTones (44100.0, 40.0, 0), 44100.0, period);
 
                 expect (jumping.enough && steady.enough);
                 expect (jumping.at[0].z >= 8.0, "z " + juce::String (jumping.at[0].z, 1));
@@ -670,16 +670,16 @@ namespace
             {
                 const auto track = makeTrack (2, 44100.0, 20.0);
                 const auto encoded = encodeOrFail (track, 44100.0, bytesOf ("hidden"), dpskSettings (0, std::nan ("")));
-                const auto found = dubstep::detect::runDecoder (encoded, 44100.0, {});
-                expect (found.found && found.crcOk && found.scheme == dubstep::Scheme::dpsk);
+                const auto found = basscarrier::detect::runDecoder (encoded, 44100.0, {});
+                expect (found.found && found.crcOk && found.scheme == basscarrier::Scheme::dpsk);
 
-                const auto plain = dubstep::detect::runDecoder (track, 44100.0, {});
+                const auto plain = basscarrier::detect::runDecoder (track, 44100.0, {});
                 expect (! (plain.found && plain.crcOk));
             }
 
             beginTest ("Detect: too little audio is reported, not guessed at");
             {
-                const auto stats = dubstep::detect::lowBand (makeTones (44100.0, 1.0, 0), 44100.0, { 22050.0 });
+                const auto stats = basscarrier::detect::lowBand (makeTones (44100.0, 1.0, 0), 44100.0, { 22050.0 });
                 expect (! stats.enough);
             }
 
@@ -688,28 +688,28 @@ namespace
 
         void runHardeningTests()
         {
-            const auto keyA = dubstep::crypto::codeKey ("correct horse battery staple");
-            const auto keyB = dubstep::crypto::codeKey ("correct horse battery stable");
+            const auto keyA = basscarrier::crypto::codeKey ("correct horse battery staple");
+            const auto keyB = basscarrier::crypto::codeKey ("correct horse battery stable");
 
             beginTest ("Code keys: different passwords give different keys, the same one the same key");
             {
                 expect (keyA != keyB);
-                expect (keyA == dubstep::crypto::codeKey ("correct horse battery staple"));
+                expect (keyA == basscarrier::crypto::codeKey ("correct horse battery staple"));
             }
 
             const auto track = makeTrack (2, 44100.0, 20.0);
 
-            auto settingsFor = [] (dubstep::Scheme scheme)
+            auto settingsFor = [] (basscarrier::Scheme scheme)
             {
-                dubstep::Settings s;
+                basscarrier::Settings s;
                 s.scheme = scheme;
-                s.symbolLength = scheme == dubstep::Scheme::multiband ? 4096 : 0;
-                return dubstep::withDefaults (s);
+                s.symbolLength = scheme == basscarrier::Scheme::multiband ? 4096 : 0;
+                return basscarrier::withDefaults (s);
             };
 
-            for (auto scheme : { dubstep::Scheme::dpsk, dubstep::Scheme::multiband, dubstep::Scheme::bass })
+            for (auto scheme : { basscarrier::Scheme::dpsk, basscarrier::Scheme::multiband, basscarrier::Scheme::bass })
             {
-                beginTest ("Code keys: only the key finds a " + dubstep::schemeName (scheme) + " message");
+                beginTest ("Code keys: only the key finds a " + basscarrier::schemeName (scheme) + " message");
 
                 auto keyed = settingsFor (scheme);
                 keyed.codeKey = keyA;
@@ -718,26 +718,26 @@ namespace
                 const auto withKey = decodeOrFail (encoded, 44100.0, keyed);
                 expect (withKey.crcOk && withKey.payload == bytesOf ("hidden"));
 
-                dubstep::DecodeResult d;
-                const auto noKey = dubstep::decode (encoded, 44100.0, settingsFor (scheme), d);
+                basscarrier::DecodeResult d;
+                const auto noKey = basscarrier::decode (encoded, 44100.0, settingsFor (scheme), d);
                 expect (noKey.failed() || ! d.crcOk, "found without the key");
 
                 auto wrong = keyed;
                 wrong.codeKey = keyB;
-                const auto wrongKey = dubstep::decode (encoded, 44100.0, wrong, d);
+                const auto wrongKey = basscarrier::decode (encoded, 44100.0, wrong, d);
                 expect (wrongKey.failed() || ! d.crcOk, "found with the wrong key");
 
                 // And a public message isn't found with a key.
                 const auto plain = encodeOrFail (track, 44100.0, bytesOf ("public"), settingsFor (scheme));
-                const auto keyedLook = dubstep::decode (plain, 44100.0, keyed, d);
+                const auto keyedLook = basscarrier::decode (plain, 44100.0, keyed, d);
                 expect (keyedLook.failed() || ! d.crcOk, "public message found with a key");
             }
 
             beginTest ("DPSK gaps: the length doesn't depend on the key, the spacing does");
             {
-                const auto open = dubstep::dpsk::symbolStarts (40, 8192, std::nullopt);
-                const auto a = dubstep::dpsk::symbolStarts (40, 8192, keyA);
-                const auto b = dubstep::dpsk::symbolStarts (40, 8192, keyB);
+                const auto open = basscarrier::dpsk::symbolStarts (40, 8192, std::nullopt);
+                const auto a = basscarrier::dpsk::symbolStarts (40, 8192, keyA);
+                const auto b = basscarrier::dpsk::symbolStarts (40, 8192, keyB);
 
                 expect (open.back() == a.back() && a.back() == b.back());
                 expect (a != b && a != open);
@@ -753,23 +753,23 @@ namespace
                 expect (gapsInRange);
 
                 // The first eight gaps are their own shuffle: the same whatever the frame length.
-                const auto shorter = dubstep::dpsk::symbolStarts (20, 8192, keyA);
+                const auto shorter = basscarrier::dpsk::symbolStarts (20, 8192, keyA);
                 expect (std::equal (shorter.begin(), shorter.begin() + 9, a.begin()));
             }
 
             beginTest ("Hardening: DPSK on steady tones shows no rhythm at the symbol period");
             {
                 const auto tones = makeTones (44100.0, 60.0, 0);
-                dubstep::Settings s;
-                s.scheme = dubstep::Scheme::dpsk;
+                basscarrier::Settings s;
+                s.scheme = basscarrier::Scheme::dpsk;
                 s.symbolLength = 8192;
                 s.strengthDb = -10.0;
                 s.codeKey = keyA;
                 const auto encoded = encodeOrFail (tones, 44100.0, Bytes (100, 0x5A), s);
 
                 const std::vector<double> periods { 8192.0, 8192.0 * 1.1 };
-                const auto before = dubstep::detect::lowBand (tones, 44100.0, periods);
-                const auto after = dubstep::detect::lowBand (encoded, 44100.0, periods);
+                const auto before = basscarrier::detect::lowBand (tones, 44100.0, periods);
+                const auto after = basscarrier::detect::lowBand (encoded, 44100.0, periods);
 
                 logMessage ("    z at L " + juce::String (before.at[0].z, 1) + " -> " + juce::String (after.at[0].z, 1)
                             + ", at the mean spacing " + juce::String (before.at[1].z, 1) + " -> " + juce::String (after.at[1].z, 1));
@@ -788,19 +788,19 @@ namespace
 
                 withIntro.copyFrom (0, 20 * 44100, music, 0, 0, music.getNumSamples());
 
-                for (auto scheme : { dubstep::Scheme::dpsk, dubstep::Scheme::multiband })
+                for (auto scheme : { basscarrier::Scheme::dpsk, basscarrier::Scheme::multiband })
                 {
                     auto s = settingsFor (scheme);
                     s.symbolLength = 8192;
                     const auto encoded = encodeOrFail (withIntro, 44100.0, Bytes (60, 0x33), s);
-                    const auto stats = dubstep::detect::lowBand (encoded, 44100.0, {});
-                    const auto original = dubstep::detect::lowBand (withIntro, 44100.0, {});
+                    const auto stats = basscarrier::detect::lowBand (encoded, 44100.0, {});
+                    const auto original = basscarrier::detect::lowBand (withIntro, 44100.0, {});
                     const auto ratio = stats.pileup / std::max (1.0, original.pileupAt (stats.pileupLevelDb));
 
-                    logMessage ("    " + dubstep::schemeName (scheme) + ": pile-up " + juce::String (stats.pileup, 2) + " at "
+                    logMessage ("    " + basscarrier::schemeName (scheme) + ": pile-up " + juce::String (stats.pileup, 2) + " at "
                                 + juce::String ((int) stats.pileupLevelDb) + " dBFS, original "
                                 + juce::String (original.pileupAt (stats.pileupLevelDb), 2));
-                    expect (ratio < 2.0, dubstep::schemeName (scheme));
+                    expect (ratio < 2.0, basscarrier::schemeName (scheme));
 
                     const auto decoded = decodeOrFail (encoded, 44100.0, s);
                     expect (decoded.crcOk);
@@ -825,7 +825,7 @@ int main()
 
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
-    runner.runTestsInCategory ("dubstep");
+    runner.runTestsInCategory ("basscarrier");
 
     int failures = 0;
 

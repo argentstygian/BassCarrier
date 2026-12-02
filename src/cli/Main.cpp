@@ -4,7 +4,7 @@
 #include "Crypto.h"
 #include "Detect.h"
 #include "DpskCodec.h"
-#include "DubstepCodec.h"
+#include "Codec.h"
 #include "MultibandCodec.h"
 #include "PlatformConsole.h"
 
@@ -15,16 +15,16 @@
 
 namespace
 {
-    constexpr const char* usage = R"(dubstep-data: hide a message in the bassline of a track.
+    constexpr const char* usage = R"(basscarrier: hide a message in the bassline of a track.
 
 Usage:
-  dubstep-data encode <track> <output> (-m <text> | -f <file>) [options]
-  dubstep-data decode <encoded-track> [-o <file>] [options]
-  dubstep-data capacity <track> [options]
-  dubstep-data analyze <original> <encoded>
-  dubstep-data bench <track> [-n <bytes> | -m <text>] [-p <password>] [--csv <file>] [options]
-  dubstep-data preview <track> <folder> [-m <text>] [-p <password>] [--versions <list>] [--seconds <s>] [--from <s>]
-  dubstep-data detect <track> [--original <file>] [-s <samples>] [--seconds <s>]
+  basscarrier encode <track> <output> (-m <text> | -f <file>) [options]
+  basscarrier decode <encoded-track> [-o <file>] [options]
+  basscarrier capacity <track> [options]
+  basscarrier analyze <original> <encoded>
+  basscarrier bench <track> [-n <bytes> | -m <text>] [-p <password>] [--csv <file>] [options]
+  basscarrier preview <track> <folder> [-m <text>] [-p <password>] [--versions <list>] [--seconds <s>] [--from <s>]
+  basscarrier detect <track> [--original <file>] [-s <samples>] [--seconds <s>]
 
 encode    Hides the message in <track> and writes <output> (.wav, .aiff or .flac).
 decode    Finds the message and writes it to stdout, or to the -o file.
@@ -149,11 +149,11 @@ unless the message is password-protected), 3 password missing or wrong.
         {
             for (const auto& arg : args)
                 if (arg.startsWith ("-") && arg != "-")
-                    fail ("Unknown option " + arg + " for " + command + ". See dubstep-data --help.");
+                    fail ("Unknown option " + arg + " for " + command + ". See basscarrier --help.");
 
             if (args.size() != expected)
                 fail (command + " takes " + juce::String (expected) + " file argument" + (expected == 1 ? "" : "s")
-                      + ", got " + juce::String (args.size()) + ". See dubstep-data --help.");
+                      + ", got " + juce::String (args.size()) + ". See basscarrier --help.");
 
             return args;
         }
@@ -168,11 +168,11 @@ unless the message is password-protected), 3 password missing or wrong.
     }
 
     /** The settings from the options. The scheme defaults to DPSK; a symbol length and strength that weren't
-        given stay at "the scheme's default" (see dubstep::withDefaults). */
-    dubstep::Settings takeSettings (Arguments& args, bool* schemeGiven = nullptr)
+        given stay at "the scheme's default" (see basscarrier::withDefaults). */
+    basscarrier::Settings takeSettings (Arguments& args, bool* schemeGiven = nullptr)
     {
-        dubstep::Settings settings;
-        settings.scheme = dubstep::Scheme::dpsk;
+        basscarrier::Settings settings;
+        settings.scheme = basscarrier::Scheme::dpsk;
 
         auto scheme = args.take ("--scheme", "--scheme");
 
@@ -182,11 +182,11 @@ unless the message is password-protected), 3 password missing or wrong.
         if (scheme)
         {
             if (*scheme == "bass")
-                settings.scheme = dubstep::Scheme::bass;
+                settings.scheme = basscarrier::Scheme::bass;
             else if (*scheme == "multiband")
-                settings.scheme = dubstep::Scheme::multiband;
+                settings.scheme = basscarrier::Scheme::multiband;
             else if (*scheme == "dpsk")
-                settings.scheme = dubstep::Scheme::dpsk;
+                settings.scheme = basscarrier::Scheme::dpsk;
             else
                 fail ("The scheme must be bass, multiband or dpsk, got \"" + *scheme + "\".");
         }
@@ -243,19 +243,19 @@ unless the message is password-protected), 3 password missing or wrong.
         return password;
     }
 
-    dubstep::LoadedAudio load (const juce::File& file)
+    basscarrier::LoadedAudio load (const juce::File& file)
     {
-        dubstep::LoadedAudio audio;
+        basscarrier::LoadedAudio audio;
 
-        if (auto result = dubstep::loadAudioFile (file, audio); result.failed())
+        if (auto result = basscarrier::loadAudioFile (file, audio); result.failed())
             fail (result.getErrorMessage());
 
         return audio;
     }
 
-    juce::String describe (const juce::File& file, const dubstep::LoadedAudio& audio)
+    juce::String describe (const juce::File& file, const basscarrier::LoadedAudio& audio)
     {
-        return file.getFileName() + ": " + dubstep::formatDuration (audio.lengthInSeconds()) + ", "
+        return file.getFileName() + ": " + basscarrier::formatDuration (audio.lengthInSeconds()) + ", "
                + juce::String ((int) audio.sampleRate) + " Hz, " + juce::String (audio.buffer.getNumChannels()) + " ch";
     }
 
@@ -281,7 +281,7 @@ unless the message is password-protected), 3 password missing or wrong.
         auto messageFile = args.take ("-f", "--message-file");
         auto bits = args.take ("-b", "--bits");
         const auto password = takePassword (args);
-        auto settings = dubstep::withDefaults (takeSettings (args));
+        auto settings = basscarrier::withDefaults (takeSettings (args));
         const auto files = args.positionals (2, "encode");
 
         if (message.has_value() == messageFile.has_value())
@@ -295,7 +295,7 @@ unless the message is password-protected), 3 password missing or wrong.
         const auto input = resolve (files[0]);
         const auto output = resolve (files[1]);
 
-        if (! dubstep::isWritableExtension (output.getFileExtension()))
+        if (! basscarrier::isWritableExtension (output.getFileExtension()))
             fail ("The output must be a .wav, .aiff or .flac file, got " + output.getFileName());
 
         std::vector<std::uint8_t> payload;
@@ -316,43 +316,43 @@ unless the message is password-protected), 3 password missing or wrong.
         if (password)
         {
             // Check the room first, so a message that can't fit fails before the slow key derivation.
-            if (auto error = dubstep::validate (settings, track.sampleRate); error.isNotEmpty())
+            if (auto error = basscarrier::validate (settings, track.sampleRate); error.isNotEmpty())
                 fail (error);
 
-            const auto capacity = dubstep::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate);
+            const auto capacity = basscarrier::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate);
 
-            if ((int) messageBytes + dubstep::crypto::overheadBytes > capacity)
-                fail ("With a password the message needs " + juce::String ((int) messageBytes + dubstep::crypto::overheadBytes)
+            if ((int) messageBytes + basscarrier::crypto::overheadBytes > capacity)
+                fail ("With a password the message needs " + juce::String ((int) messageBytes + basscarrier::crypto::overheadBytes)
                       + " bytes, but this track has room for " + juce::String (capacity)
                       + " at this symbol length. Shorten the message or lower the symbol length.");
 
             std::vector<std::uint8_t> sealed;
 
-            if (auto result = dubstep::crypto::seal (payload, *password, sealed); result.failed())
+            if (auto result = basscarrier::crypto::seal (payload, *password, sealed); result.failed())
                 fail (result.getErrorMessage());
 
             payload = std::move (sealed);
 
             // Hide where the message is, too: only the password finds it.
-            settings.codeKey = dubstep::crypto::codeKey (*password);
+            settings.codeKey = basscarrier::crypto::codeKey (*password);
         }
 
-        dubstep::EncodeResult encoded;
+        basscarrier::EncodeResult encoded;
 
-        if (auto result = dubstep::encode (track.buffer, track.sampleRate, payload, settings, encoded, password.has_value());
+        if (auto result = basscarrier::encode (track.buffer, track.sampleRate, payload, settings, encoded, password.has_value());
             result.failed())
             fail (result.getErrorMessage());
 
-        if (auto result = dubstep::writeAudioFile (output, encoded.audio, track.sampleRate, bitsPerSample); result.failed())
+        if (auto result = basscarrier::writeAudioFile (output, encoded.audio, track.sampleRate, bitsPerSample); result.failed())
             fail (result.getErrorMessage());
 
         note (describe (input, track));
-        note ("Hid " + juce::String ((int) messageBytes) + " bytes with the " + dubstep::schemeName (settings.scheme) + " scheme"
+        note ("Hid " + juce::String ((int) messageBytes) + " bytes with the " + basscarrier::schemeName (settings.scheme) + " scheme"
               + (password ? " (" + juce::String ((int) payload.size()) + " with the password protection)" : juce::String())
               + " in the first "
-              + dubstep::formatDuration ((double) dubstep::encodedLength ((int) payload.size(), settings, track.sampleRate) / track.sampleRate)
+              + basscarrier::formatDuration ((double) basscarrier::encodedLength ((int) payload.size(), settings, track.sampleRate) / track.sampleRate)
               + " (" + juce::String (encoded.bitsWritten) + " of " + juce::String (encoded.bitsAvailable)
-              + " bits). Room for " + juce::String (dubstep::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate))
+              + " bits). Room for " + juce::String (basscarrier::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate))
               + " bytes in total.");
 
         if (encoded.gainDb < 0.0f)
@@ -372,14 +372,14 @@ unless the message is password-protected), 3 password missing or wrong.
 
         const auto input = resolve (files[0]);
         const auto track = load (input);
-        dubstep::DecodeResult decoded;
+        basscarrier::DecodeResult decoded;
         auto usedScheme = settings.scheme;
 
-        auto attempt = [&] (const dubstep::Settings& s, dubstep::DecodeResult& d, dubstep::Scheme& used)
+        auto attempt = [&] (const basscarrier::Settings& s, basscarrier::DecodeResult& d, basscarrier::Scheme& used)
         {
             used = s.scheme;
-            return schemeGiven ? dubstep::decode (track.buffer, track.sampleRate, s, d)
-                               : dubstep::decodeAnyScheme (track.buffer, track.sampleRate, s, d, used);
+            return schemeGiven ? basscarrier::decode (track.buffer, track.sampleRate, s, d)
+                               : basscarrier::decodeAnyScheme (track.buffer, track.sampleRate, s, d, used);
         };
 
         // With a password, look with the codes it keys first (a protected message), then with the public
@@ -389,13 +389,13 @@ unless the message is password-protected), 3 password missing or wrong.
         if (password)
         {
             auto keyed = settings;
-            keyed.codeKey = dubstep::crypto::codeKey (*password);
+            keyed.codeKey = basscarrier::crypto::codeKey (*password);
             result = attempt (keyed, decoded, usedScheme);
         }
 
         if (result.failed() || ! decoded.crcOk)
         {
-            dubstep::DecodeResult plain;
+            basscarrier::DecodeResult plain;
             auto plainScheme = settings.scheme;
             const auto plainResult = attempt (settings, plain, plainScheme);
 
@@ -415,9 +415,9 @@ unless the message is password-protected), 3 password missing or wrong.
             fail (result.getErrorMessage());
 
         if (! schemeGiven)
-            note ("Decoded with the " + dubstep::schemeName (usedScheme) + " scheme.");
+            note ("Decoded with the " + basscarrier::schemeName (usedScheme) + " scheme.");
 
-        const auto stats = "at " + dubstep::formatDuration ((double) decoded.startSample / track.sampleRate)
+        const auto stats = "at " + basscarrier::formatDuration ((double) decoded.startSample / track.sampleRate)
                            + (decoded.inverted ? " (phase-inverted)" : "")
                            + (std::abs (decoded.speedChangePercent) > 0.001
                                   ? ", playing " + juce::String (std::abs (decoded.speedChangePercent), 2) + "% "
@@ -440,7 +440,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
             std::vector<std::uint8_t> plain;
 
-            if (auto opened = dubstep::crypto::open (decoded.payload, *password, plain); opened.failed())
+            if (auto opened = basscarrier::crypto::open (decoded.payload, *password, plain); opened.failed())
                 fail (opened.getErrorMessage(), exitPassword);
 
             decoded.payload = std::move (plain);
@@ -479,23 +479,23 @@ unless the message is password-protected), 3 password missing or wrong.
 
     int runCapacity (Arguments& args)
     {
-        const auto settings = dubstep::withDefaults (takeSettings (args));
+        const auto settings = basscarrier::withDefaults (takeSettings (args));
         const auto files = args.positionals (1, "capacity");
         const auto input = resolve (files[0]);
         const auto track = load (input);
 
-        if (auto error = dubstep::validate (settings, track.sampleRate); error.isNotEmpty())
+        if (auto error = basscarrier::validate (settings, track.sampleRate); error.isNotEmpty())
             fail (error);
 
-        const auto capacity = dubstep::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate);
+        const auto capacity = basscarrier::payloadCapacity (track.buffer.getNumSamples(), settings, track.sampleRate);
 
         std::cout << (describe (input, track) + ". Room for " + juce::String (capacity)
-                      + " bytes with the " + dubstep::schemeName (settings.scheme) + " scheme at "
+                      + " bytes with the " + basscarrier::schemeName (settings.scheme) + " scheme at "
                       + juce::String (settings.symbolLength) + " samples per "
-                      + (settings.scheme != dubstep::Scheme::bass ? "symbol (" + juce::String (dubstep::bitsPerSymbol (settings.scheme)) + " bits per symbol, " : juce::String ("bit ("))
-                      + juce::String (track.sampleRate / settings.symbolLength * dubstep::bitsPerSymbol (settings.scheme), 1)
+                      + (settings.scheme != basscarrier::Scheme::bass ? "symbol (" + juce::String (basscarrier::bitsPerSymbol (settings.scheme)) + " bits per symbol, " : juce::String ("bit ("))
+                      + juce::String (track.sampleRate / settings.symbolLength * basscarrier::bitsPerSymbol (settings.scheme), 1)
                       + " bits/s), or "
-                      + juce::String (std::max (0, capacity - dubstep::crypto::overheadBytes)) + " with a password.")
+                      + juce::String (std::max (0, capacity - basscarrier::crypto::overheadBytes)) + " with a password.")
                          .toStdString()
                   << std::endl;
         return 0;
@@ -518,7 +518,7 @@ unless the message is password-protected), 3 password missing or wrong.
         return (k == std::floor (k) ? juce::String ((int) k) : juce::String (k, 1)) + "k";
     }
 
-    juce::String rhythmText (const dubstep::detect::Rhythm& r, bool withPeriod)
+    juce::String rhythmText (const basscarrier::detect::Rhythm& r, bool withPeriod)
     {
         if (r.periodSamples <= 0.0)
             return "-";
@@ -531,25 +531,25 @@ unless the message is password-protected), 3 password missing or wrong.
         return text;
     }
 
-    juce::String knownAlgorithmText (const dubstep::detect::KnownAlgorithm& k)
+    juce::String knownAlgorithmText (const basscarrier::detect::KnownAlgorithm& k)
     {
         if (! k.found)
             return "nothing";
 
-        return (k.crcOk ? "finds it (" : "finds a damaged one (") + dubstep::schemeName (k.scheme) + ")";
+        return (k.crcOk ? "finds it (" : "finds a damaged one (") + basscarrier::schemeName (k.scheme) + ")";
     }
 
-    juce::String pileupText (const dubstep::detect::LowBandStats& s)
+    juce::String pileupText (const basscarrier::detect::LowBandStats& s)
     {
         return juce::String (s.pileup, 2) + (s.pileup > 1.0 ? " at " + juce::String ((int) s.pileupLevelDb) + " dBFS" : juce::String());
     }
 
-    void printQuality (const dubstep::analysis::QualityReport& r, double sampleRate)
+    void printQuality (const basscarrier::analysis::QualityReport& r, double sampleRate)
     {
         const auto loudnessChange = r.loudnessEncodedLufs - r.loudnessOriginalLufs;
         juce::String out;
-        out << "Changed span       " << dubstep::formatDuration ((double) r.changedStart / sampleRate) << " to "
-            << dubstep::formatDuration ((double) r.changedEnd / sampleRate) << "\n"
+        out << "Changed span       " << basscarrier::formatDuration ((double) r.changedStart / sampleRate) << " to "
+            << basscarrier::formatDuration ((double) r.changedEnd / sampleRate) << "\n"
             << "Level change       " << juce::String (r.levelChangeDb, 2) << " dB (whole file)\n"
             << "SNR                " << juce::String (r.snrDb, 1) << " dB, segmental " << juce::String (r.segmentalSnrDb, 1) << " dB\n"
             << "Error              " << juce::String (r.errorRmsDb, 1) << " dBFS RMS (MSE " << juce::String (r.mse, 6) << ")\n"
@@ -581,9 +581,9 @@ unless the message is password-protected), 3 password missing or wrong.
             fail ("The files have different sample rates (" + juce::String ((int) original.sampleRate) + " and "
                   + juce::String ((int) encoded.sampleRate) + " Hz).");
 
-        dubstep::analysis::QualityReport report;
+        basscarrier::analysis::QualityReport report;
 
-        if (auto result = dubstep::analysis::compare (original.buffer, encoded.buffer, original.sampleRate, report); result.failed())
+        if (auto result = basscarrier::analysis::compare (original.buffer, encoded.buffer, original.sampleRate, report); result.failed())
             fail (result.getErrorMessage());
 
         printQuality (report, original.sampleRate);
@@ -596,11 +596,11 @@ unless the message is password-protected), 3 password missing or wrong.
         auto randomBytes = args.take ("-n", "--random");
         auto csv = args.take ("--csv", "--csv");
         const auto password = takePassword (args);
-        auto settings = dubstep::withDefaults (takeSettings (args));
+        auto settings = basscarrier::withDefaults (takeSettings (args));
         const auto files = args.positionals (1, "bench");
 
         if (password)
-            settings.codeKey = dubstep::crypto::codeKey (*password);
+            settings.codeKey = basscarrier::crypto::codeKey (*password);
 
         if (message && randomBytes)
             fail ("bench takes -m <text> or -n <bytes>, not both.");
@@ -626,25 +626,25 @@ unless the message is password-protected), 3 password missing or wrong.
 
         const auto input = resolve (files[0]);
         const auto track = load (input);
-        dubstep::EncodeResult encoded;
+        basscarrier::EncodeResult encoded;
 
-        if (auto result = dubstep::encode (track.buffer, track.sampleRate, payload, settings, encoded); result.failed())
+        if (auto result = basscarrier::encode (track.buffer, track.sampleRate, payload, settings, encoded); result.failed())
             fail (result.getErrorMessage());
 
-        const auto frameSeconds = (double) dubstep::encodedLength ((int) payload.size(), settings, track.sampleRate) / track.sampleRate;
-        const auto schemeText = settings.scheme != dubstep::Scheme::bass
-                                  ? dubstep::schemeName (settings.scheme) + " scheme, " + juce::String (settings.symbolLength) + " samples per symbol ("
-                                      + juce::String (track.sampleRate / settings.symbolLength * dubstep::bitsPerSymbol (settings.scheme), 1)
+        const auto frameSeconds = (double) basscarrier::encodedLength ((int) payload.size(), settings, track.sampleRate) / track.sampleRate;
+        const auto schemeText = settings.scheme != basscarrier::Scheme::bass
+                                  ? basscarrier::schemeName (settings.scheme) + " scheme, " + juce::String (settings.symbolLength) + " samples per symbol ("
+                                      + juce::String (track.sampleRate / settings.symbolLength * basscarrier::bitsPerSymbol (settings.scheme), 1)
                                       + " bits/s), strength " + juce::String (settings.strengthDb, 1) + " dB"
                                   : "bass scheme, " + juce::String (settings.symbolLength) + " samples per bit ("
                                       + juce::String (track.sampleRate / settings.symbolLength, 1) + " bits/s), cutoff "
                                       + juce::String (settings.cutoffHz, 0) + " Hz";
         std::cout << (describe (input, track) + ". Test message " + juce::String ((int) payload.size()) + " bytes, "
-                      + schemeText + ": frame takes " + dubstep::formatDuration (frameSeconds) + ".\n\n").toStdString();
+                      + schemeText + ": frame takes " + basscarrier::formatDuration (frameSeconds) + ".\n\n").toStdString();
 
-        dubstep::analysis::QualityReport quality;
+        basscarrier::analysis::QualityReport quality;
 
-        if (auto result = dubstep::analysis::compare (track.buffer, encoded.audio, track.sampleRate, quality); result.failed())
+        if (auto result = basscarrier::analysis::compare (track.buffer, encoded.audio, track.sampleRate, quality); result.failed())
             fail (result.getErrorMessage());
 
         printQuality (quality, track.sampleRate);
@@ -666,23 +666,23 @@ unless the message is password-protected), 3 password missing or wrong.
             // DPSK symbols are spaced at random, so look at the average spacing as well as the symbol length.
             std::vector<double> periods { (double) settings.symbolLength };
 
-            if (settings.scheme == dubstep::Scheme::dpsk)
-                periods.push_back (std::round (dubstep::dpsk::meanSymbolSpacing (settings.symbolLength)));
+            if (settings.scheme == basscarrier::Scheme::dpsk)
+                periods.push_back (std::round (basscarrier::dpsk::meanSymbolSpacing (settings.symbolLength)));
 
-            const auto before = dubstep::detect::lowBand (originalExcerpt, track.sampleRate, periods, 1.0e9);
-            const auto after = dubstep::detect::lowBand (excerpt, track.sampleRate, periods, 1.0e9);
+            const auto before = basscarrier::detect::lowBand (originalExcerpt, track.sampleRate, periods, 1.0e9);
+            const auto after = basscarrier::detect::lowBand (excerpt, track.sampleRate, periods, 1.0e9);
             // The attacker's view: this program, but not the password.
             auto attacker = settings;
             attacker.codeKey.reset();
-            const auto decodedBefore = dubstep::detect::runDecoder (originalExcerpt, track.sampleRate, attacker);
-            const auto decodedAfter = dubstep::detect::runDecoder (excerpt, track.sampleRate, attacker);
+            const auto decodedBefore = basscarrier::detect::runDecoder (originalExcerpt, track.sampleRate, attacker);
+            const auto decodedAfter = basscarrier::detect::runDecoder (excerpt, track.sampleRate, attacker);
 
             const auto row = [] (const juce::String& name, const juce::String& a, const juce::String& b)
             {
                 return ("  " + name.paddedRight (' ', 30) + a.paddedRight (' ', 28) + b + "\n").toStdString();
             };
 
-            std::cout << "\n" << (("Detectability (first " + dubstep::formatDuration (after.seconds) + ")").paddedRight (' ', 32)
+            std::cout << "\n" << (("Detectability (first " + basscarrier::formatDuration (after.seconds) + ")").paddedRight (' ', 32)
                                   + juce::String ("Original").paddedRight (' ', 28) + "Encoded\n").toStdString()
                       << row ("This program, no password", knownAlgorithmText (decodedBefore), knownAlgorithmText (decodedAfter));
 
@@ -707,19 +707,19 @@ unless the message is password-protected), 3 password missing or wrong.
                                 : "  The symbol period doesn't stand out from the periods around it.\n");
         }
 
-        const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
+        const basscarrier::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, basscarrier::DecodeResult& out)
         {
-            return dubstep::decode (audio, rate, settings, out);
+            return basscarrier::decode (audio, rate, settings, out);
         };
 
         std::cout << "\nAttack                              Result              Weakest   Mean\n";
         juce::String csvText = "attack,found,length_ok,crc_ok,bit_errors,payload_bits,weakest_margin,mean_margin,error\n";
         int exact = 0;
-        const auto attacks = dubstep::bench::standardAttacks();
+        const auto attacks = basscarrier::bench::standardAttacks();
 
         for (const auto& attack : attacks)
         {
-            const auto r = dubstep::bench::run (attack, excerpt, track.sampleRate, payload, decoder);
+            const auto r = basscarrier::bench::run (attack, excerpt, track.sampleRate, payload, decoder);
             juce::String verdict;
 
             if (r.exact())
@@ -752,7 +752,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
     struct PreviewVersion
     {
-        dubstep::Settings settings;
+        basscarrier::Settings settings;
         juce::String label;
     };
 
@@ -765,14 +765,14 @@ unless the message is password-protected), 3 password missing or wrong.
         {
             item = item.trim();
             const auto name = item.upToFirstOccurrenceOf (":", false, false).trim().toLowerCase();
-            dubstep::Settings settings;
+            basscarrier::Settings settings;
 
             if (name == "dpsk")
-                settings.scheme = dubstep::Scheme::dpsk;
+                settings.scheme = basscarrier::Scheme::dpsk;
             else if (name == "multiband")
-                settings.scheme = dubstep::Scheme::multiband;
+                settings.scheme = basscarrier::Scheme::multiband;
             else if (name == "bass")
-                settings.scheme = dubstep::Scheme::bass;
+                settings.scheme = basscarrier::Scheme::bass;
             else
                 fail ("--versions takes dpsk, multiband and bass, each optionally with :<strength dB>, got \"" + item + "\".");
 
@@ -786,8 +786,8 @@ unless the message is password-protected), 3 password missing or wrong.
                 settings.strengthDb = strength.getDoubleValue();
             }
 
-            settings = dubstep::withDefaults (settings);
-            versions.push_back ({ settings, settings.scheme == dubstep::Scheme::bass
+            settings = basscarrier::withDefaults (settings);
+            versions.push_back ({ settings, settings.scheme == basscarrier::Scheme::bass
                                                 ? juce::String ("bass")
                                                 : name + " " + juce::String (settings.strengthDb, 0) + " dB" });
         }
@@ -824,7 +824,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
         if (password)
         {
-            const auto key = dubstep::crypto::codeKey (*password);
+            const auto key = basscarrier::crypto::codeKey (*password);
 
             for (auto& version : versions)
                 version.settings.codeKey = key;
@@ -839,7 +839,7 @@ unless the message is password-protected), 3 password missing or wrong.
                                                           (std::int64_t) (seconds * sampleRate));
 
         if (seconds <= 0.0 || length <= 0)
-            fail ("The excerpt is empty: the track is " + dubstep::formatDuration (track.buffer.getNumSamples() / sampleRate) + " long.");
+            fail ("The excerpt is empty: the track is " + basscarrier::formatDuration (track.buffer.getNumSamples() / sampleRate) + " long.");
 
         juce::AudioBuffer<float> excerpt (track.buffer.getNumChannels(), length);
 
@@ -849,14 +849,14 @@ unless the message is password-protected), 3 password missing or wrong.
         if (! outDir.createDirectory())
             fail ("Can't create " + outDir.getFullPathName());
 
-        const auto text = (message ? *message : juce::String ("dubstep-data listening test")).toStdString();
+        const auto text = (message ? *message : juce::String ("basscarrier listening test")).toStdString();
         std::vector<std::uint8_t> payload (text.begin(), text.end());
 
         if (password)
         {
             std::vector<std::uint8_t> sealed;
 
-            if (auto result = dubstep::crypto::seal (payload, *password, sealed); result.failed())
+            if (auto result = basscarrier::crypto::seal (payload, *password, sealed); result.failed())
                 fail (result.getErrorMessage());
 
             payload = std::move (sealed);
@@ -867,7 +867,7 @@ unless the message is password-protected), 3 password missing or wrong.
         {
             const auto file = outDir.getChildFile (base + " [" + label + "].flac");
 
-            if (auto result = dubstep::writeAudioFile (file, audio, sampleRate, 24); result.failed())
+            if (auto result = basscarrier::writeAudioFile (file, audio, sampleRate, 24); result.failed())
                 fail (result.getErrorMessage());
         };
 
@@ -885,14 +885,14 @@ unless the message is password-protected), 3 password missing or wrong.
 
         // Encode every version first. The encoder turns a version down if the data would make it clip; to
         // keep loudness out of the comparison, every file then gets the gain of the most turned-down one.
-        std::vector<std::pair<const PreviewVersion*, dubstep::EncodeResult>> encodedVersions;
+        std::vector<std::pair<const PreviewVersion*, basscarrier::EncodeResult>> encodedVersions;
         auto commonGainDb = 0.0f;
 
         for (const auto& version : versions)
         {
-            dubstep::EncodeResult encoded;
+            basscarrier::EncodeResult encoded;
 
-            if (auto result = dubstep::encode (excerpt, sampleRate, payload, version.settings, encoded, password.has_value()); result.failed())
+            if (auto result = basscarrier::encode (excerpt, sampleRate, payload, version.settings, encoded, password.has_value()); result.failed())
             {
                 std::cout << ("  " + version.label.paddedRight (' ', 17) + result.getErrorMessage()).toStdString() << std::endl;
                 continue;
@@ -908,8 +908,8 @@ unless the message is password-protected), 3 password missing or wrong.
         excerpt.applyGain (juce::Decibels::decibelsToGain (commonGainDb));
         write (excerpt, "original");
 
-        std::cout << (describe (input, track) + ". Excerpt " + dubstep::formatDuration (from) + " to "
-                      + dubstep::formatDuration (from + length / sampleRate) + ", message " + juce::String ((int) payload.size())
+        std::cout << (describe (input, track) + ". Excerpt " + basscarrier::formatDuration (from) + " to "
+                      + basscarrier::formatDuration (from + length / sampleRate) + ", message " + juce::String ((int) payload.size())
                       + " bytes.\n").toStdString();
 
         if (sourceGainDb + commonGainDb < -0.05f)
@@ -921,19 +921,19 @@ unless the message is password-protected), 3 password missing or wrong.
         for (const auto& [versionPointer, encoded] : encodedVersions)
         {
             const auto& version = *versionPointer;
-            dubstep::analysis::QualityReport report;
-            const auto analysed = dubstep::analysis::compare (excerpt, encoded.audio, sampleRate, report);
+            basscarrier::analysis::QualityReport report;
+            const auto analysed = basscarrier::analysis::compare (excerpt, encoded.audio, sampleRate, report);
 
-            dubstep::DecodeResult decoded;
-            const auto decodes = dubstep::decode (encoded.audio, sampleRate, version.settings, decoded).wasOk()
+            basscarrier::DecodeResult decoded;
+            const auto decodes = basscarrier::decode (encoded.audio, sampleRate, version.settings, decoded).wasOk()
                                  && decoded.crcOk && decoded.payload == payload;
 
             write (encoded.audio, version.label);
 
-            const auto span = (double) dubstep::encodedLength ((int) payload.size(), version.settings, sampleRate) / sampleRate;
+            const auto span = (double) basscarrier::encodedLength ((int) payload.size(), version.settings, sampleRate) / sampleRate;
             const auto loudness = report.loudnessEncodedLufs - report.loudnessOriginalLufs;
             juce::String row;
-            row << "  " << version.label.paddedRight (' ', 17) << ("0:00-" + dubstep::formatDuration (span)).paddedRight (' ', 13);
+            row << "  " << version.label.paddedRight (' ', 17) << ("0:00-" + basscarrier::formatDuration (span)).paddedRight (' ', 13);
 
             if (analysed.wasOk())
                 row << (juce::String (report.snrDb, 1) + " dB").paddedRight (' ', 10)
@@ -962,7 +962,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
         std::vector<double> periods;
         juce::StringArray periodNotes;
-        dubstep::Settings settings;
+        basscarrier::Settings settings;
 
         if (symbol)
         {
@@ -975,16 +975,16 @@ unless the message is password-protected), 3 password missing or wrong.
         }
         else
         {
-            const auto dpskLength = dubstep::schemeDefaultSymbolLength (dubstep::Scheme::dpsk);
-            periods = { (double) dpskLength, std::round (dubstep::dpsk::meanSymbolSpacing (dpskLength)),
-                        (double) dubstep::schemeDefaultSymbolLength (dubstep::Scheme::bass) };
+            const auto dpskLength = basscarrier::schemeDefaultSymbolLength (basscarrier::Scheme::dpsk);
+            periods = { (double) dpskLength, std::round (basscarrier::dpsk::meanSymbolSpacing (dpskLength)),
+                        (double) basscarrier::schemeDefaultSymbolLength (basscarrier::Scheme::bass) };
             periodNotes = { "(dpsk and multiband default)", "(dpsk default, average spacing)", "(bass default)" };
         }
 
-        const auto stats = dubstep::detect::lowBand (track.buffer, track.sampleRate, periods, seconds);
-        const auto known = dubstep::detect::runDecoder (track.buffer, track.sampleRate, settings);
+        const auto stats = basscarrier::detect::lowBand (track.buffer, track.sampleRate, periods, seconds);
+        const auto known = basscarrier::detect::runDecoder (track.buffer, track.sampleRate, settings);
 
-        std::cout << (describe (input, track) + ". Looked at the first " + dubstep::formatDuration (stats.seconds) + ".\n\n").toStdString();
+        std::cout << (describe (input, track) + ". Looked at the first " + basscarrier::formatDuration (stats.seconds) + ".\n\n").toStdString();
 
         if (! stats.enough)
         {
@@ -994,7 +994,7 @@ unless the message is password-protected), 3 password missing or wrong.
         }
 
         // With --original, a second column for the same checks on the original (but not its decoder run).
-        std::optional<dubstep::detect::LowBandStats> before;
+        std::optional<basscarrier::detect::LowBandStats> before;
 
         if (originalPath)
         {
@@ -1003,7 +1003,7 @@ unless the message is password-protected), 3 password missing or wrong.
             if (original.sampleRate != track.sampleRate)
                 fail ("The files have different sample rates.");
 
-            before = dubstep::detect::lowBand (original.buffer, original.sampleRate, periods, seconds);
+            before = basscarrier::detect::lowBand (original.buffer, original.sampleRate, periods, seconds);
         }
 
         const auto line = [&] (const juce::String& name, const juce::String& value, const juce::String& originalValue,
@@ -1056,7 +1056,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
         if (command == "-v" || command == "--version")
         {
-            std::cout << "dubstep-data " << DUBSTEP_DATA_VERSION << std::endl;
+            std::cout << "basscarrier " << BASSCARRIER_VERSION << std::endl;
             return 0;
         }
 
@@ -1087,17 +1087,17 @@ unless the message is password-protected), 3 password missing or wrong.
         if (command == "detect")
             return runDetect (args);
 
-        fail ("Unknown command \"" + command + "\". See dubstep-data --help.");
+        fail ("Unknown command \"" + command + "\". See basscarrier --help.");
     }
 }
 
 int main (int argc, char* argv[])
 {
-    dubstep::console::prepare();
+    basscarrier::console::prepare();
 
     juce::StringArray args;
 
-    for (const auto& arg : dubstep::console::utf8Arguments (argc, argv))
+    for (const auto& arg : basscarrier::console::utf8Arguments (argc, argv))
         args.add (juce::String::fromUTF8 (arg.c_str(), (int) arg.size()));
 
     try
@@ -1106,7 +1106,7 @@ int main (int argc, char* argv[])
     }
     catch (const CliError& error)
     {
-        std::cerr << "dubstep-data: " << error.message.toStdString() << std::endl;
+        std::cerr << "basscarrier: " << error.message.toStdString() << std::endl;
         return error.exitCode;
     }
 }

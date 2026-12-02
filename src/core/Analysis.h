@@ -12,7 +12,7 @@
     The error is then original - matched encoded. Everything except the peaks is measured over the
     changed span: from the first to the last 100 ms block where the error is above -80 dBFS. A long
     unchanged tail would otherwise make any encode look clean. */
-namespace dubstep::analysis
+namespace basscarrier::analysis
 {
     struct Band
     {

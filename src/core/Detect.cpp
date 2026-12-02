@@ -8,7 +8,7 @@
 #include <cmath>
 #include <complex>
 
-namespace dubstep::detect
+namespace basscarrier::detect
 {
     namespace
     {

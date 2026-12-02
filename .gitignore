@@ -12,5 +12,5 @@ CMakeUserPresets.json
 *.mp3
 *.ogg
 
-# Listening-test renders (dubstep-data preview)
+# Listening-test renders (basscarrier preview)
 /listening/

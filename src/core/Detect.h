@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include <vector>
 
@@ -26,7 +26,7 @@
 
     Music has rhythm of its own, and a 120 BPM beat repeats every 22050 samples at 44.1 kHz, so the rhythm
     and pile-up scores only mean something next to the same scores for the original. */
-namespace dubstep::detect
+namespace basscarrier::detect
 {
     constexpr double minPeriodSamples = 1024.0;
     constexpr double maxPeriodSamples = 66150.0;

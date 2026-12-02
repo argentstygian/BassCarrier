@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -18,15 +18,15 @@ public:
     static constexpr int preferredHeight = 90;
 
     /** The settings to use. A symbol length left at the scheme's default comes back as 0, so that
-        auto-detection gives each scheme its own default (see dubstep::withDefaults). When detecting
+        auto-detection gives each scheme its own default (see basscarrier::withDefaults). When detecting
         automatically, the scheme is the one to try first. */
-    dubstep::Settings getSettings() const;
+    basscarrier::Settings getSettings() const;
 
     /** Decoding only: true when "Detect automatically" is chosen. */
     bool isAutoDetect() const;
 
     /** Shows these settings, for example the ones a file was just encoded with. 0 means the default. */
-    void setSettings (dubstep::Scheme scheme, int symbolLength);
+    void setSettings (basscarrier::Scheme scheme, int symbolLength);
 
     /** For the bits-per-second readout. */
     void setSampleRate (double rate);
@@ -36,7 +36,7 @@ public:
     void resized() override;
 
 private:
-    dubstep::Scheme shownScheme() const;
+    basscarrier::Scheme shownScheme() const;
     void schemeChanged();
     void updateRate();
     void changed();
@@ -47,5 +47,5 @@ private:
     juce::ComboBox schemeBox;
     juce::Slider symbolSlider, strengthSlider, cutoffSlider;
     double sampleRate = 44100.0;
-    dubstep::Scheme previousScheme = dubstep::Scheme::dpsk;
+    basscarrier::Scheme previousScheme = basscarrier::Scheme::dpsk;
 };

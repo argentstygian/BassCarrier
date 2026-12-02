@@ -15,7 +15,7 @@ public:
 
     /** Called after a successful encode, with the file written, the settings and the password used
         (empty if none). */
-    std::function<void (const juce::File&, const dubstep::Settings&, const juce::String& password)> onEncoded;
+    std::function<void (const juce::File&, const basscarrier::Settings&, const juce::String& password)> onEncoded;
 
     void refreshPlayButtons();
 
@@ -47,7 +47,7 @@ private:
     juce::TextButton encodeButton { "Encode and save..." }, playResultButton { "Play result" };
 
     std::unique_ptr<juce::FileChooser> chooser;
-    std::shared_ptr<const dubstep::LoadedAudio> track;
+    std::shared_ptr<const basscarrier::LoadedAudio> track;
     juce::File trackFile, resultFile;
     bool busy = false, dragHover = false;
 };

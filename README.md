@@ -1,16 +1,20 @@
-# dubstep-data
+# BassCarrier
 
-Hide a message in the bassline of a track, and read it back.
+Hide a message in the bassline of a track, and read it back. The track's own bass is the carrier: the
+message rides on small phase shifts in it, quiet enough to pass a listening test, and with a password,
+nobody without it can find the message at all.
 
-This is a C++/[JUCE](https://juce.com/) rewrite of the programs from Ben Cox's blog post
-[Encoding data in dubstep drops](https://blog.benjojo.co.uk/post/encoding-data-into-dubstep-drops).
-The original Go tools and SoX/ffmpeg script are in this repository's git history (before version 2.0.0).
-The rewrite needs neither SoX nor ffmpeg: JUCE reads and writes the audio, and does the filtering and mixing.
+BassCarrier started as a C++/[JUCE](https://juce.com/) rewrite of
+[dubstep-data](https://github.com/benjojo/dubstep-data), the programs from Ben Cox's blog post
+[Encoding data in dubstep drops](https://blog.benjojo.co.uk/post/encoding-data-into-dubstep-drops). That
+original trick lives on here as the *classic bass* scheme. Everything else, the DPSK and multiband schemes,
+the encryption, keyed codes and the measuring tools, is new. It needs neither SoX nor ffmpeg: JUCE reads and
+writes the audio, and does the filtering and mixing.
 
 It comes as two programs built on the same encoder and decoder:
 
-- **`dubstep-data`**, a command-line tool
-- **Dubstep Data**, a desktop app
+- **`basscarrier`**, a command-line tool
+- **BassCarrier**, a desktop app
 
 ## How it works
 
@@ -41,7 +45,7 @@ The bits go out in a small frame:
 
 | Field | Bits |
 |---|---|
-| Magic: `0xDB57`, or `0xDB5E` if the message is encrypted | 16 |
+| Magic: `0xBA55`, or `0xBA5E` if the message is encrypted | 16 |
 | Message length in bytes | 16 |
 | Message | 8 × length |
 | CRC-16/CCITT-FALSE of length + message | 16 |
@@ -74,8 +78,8 @@ messages.
 
 A short password can still be guessed, so use a long one. Keying the codes doesn't make the change to the
 bass inaudible or unmeasurable: see [What the detectors found](#what-the-detectors-found).
-The new format doesn't decode files made with the original Go tool, which had no frame and always lost
-the first bit.
+BassCarrier doesn't decode files made with the original dubstep-data Go tool, which had no frame and
+always lost the first bit.
 
 ## Building
 
@@ -93,19 +97,19 @@ CMake downloads JUCE 8.0.17 and Monocypher 4.0.2 the first time. To use a JUCE c
 
 The programs end up in:
 
-- `build/vs2022/dubstep_data_cli_artefacts/Release/dubstep-data.exe`
-- `build/vs2022/dubstep_data_gui_artefacts/Release/Dubstep Data.exe`
+- `build/vs2022/basscarrier_cli_artefacts/Release/basscarrier.exe`
+- `build/vs2022/basscarrier_gui_artefacts/Release/BassCarrier.exe`
 
 ## Command line
 
 ```powershell
-dubstep-data capacity track.flac
-dubstep-data encode track.flac encoded.wav -m "Hello World!"
-dubstep-data decode encoded.wav
-dubstep-data encode track.flac secret.wav -m "Meet at the drop" -p "a long passphrase"
-dubstep-data decode secret.wav -p "a long passphrase"
-dubstep-data encode track.flac quieter.wav -m "Hello" --strength -20
-dubstep-data encode track.flac classic.wav -m "Hello" --scheme bass
+basscarrier capacity track.flac
+basscarrier encode track.flac encoded.wav -m "Hello World!"
+basscarrier decode encoded.wav
+basscarrier encode track.flac secret.wav -m "Meet at the drop" -p "a long passphrase"
+basscarrier decode secret.wav -p "a long passphrase"
+basscarrier encode track.flac quieter.wav -m "Hello" --strength -20
+basscarrier encode track.flac classic.wav -m "Hello" --scheme bass
 ```
 
 `decode` tries all three schemes, DPSK first, unless you give `--scheme`.
@@ -128,7 +132,7 @@ AIFF or FLAC. The decoded message goes to stdout and progress notes go to stderr
 on its own:
 
 ```powershell
-dubstep-data decode encoded.wav > message.txt
+basscarrier decode encoded.wav > message.txt
 ```
 
 `decode` exits with 0 when the message checks out, 1 on errors, 2 when it found a message whose
@@ -142,10 +146,10 @@ down and says by how much.
 ### Measuring and listening
 
 ```powershell
-dubstep-data analyze track.flac encoded.wav
-dubstep-data bench track.flac
-dubstep-data preview track.flac listening
-dubstep-data detect suspect.flac --original track.flac
+basscarrier analyze track.flac encoded.wav
+basscarrier bench track.flac
+basscarrier preview track.flac listening
+basscarrier detect suspect.flac --original track.flac
 ```
 
 - `analyze` measures how much an encode changed a track: SNR, error level, spectral distance, loudness,
@@ -209,6 +213,8 @@ password and press Enter or click **Decode**. After an encode, the decode tab ch
 automatically, with the same password. It shows binary messages as hex, and **Save message** writes the raw bytes.
 
 ## Licence
+
+BassCarrier is under the GNU Affero General Public License v3.0; see [LICENSE](LICENSE).
 
 JUCE is dual-licensed under AGPLv3 and a commercial licence; see [JUCE's licence](https://juce.com/legal/juce-8-licence/).
 Monocypher is under CC0 or the 2-clause BSD licence, at your choice.

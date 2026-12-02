@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DubstepCodec.h"
+#include "Codec.h"
 
 /*  The multiband scheme: data spread over four bass bands as noise shaped by the music.
 
@@ -27,7 +27,7 @@
     Robustness is a link budget: each carrier competes with the music in its band over its symbol, which
     has about 2 x bandwidth x duration degrees of freedom. Longer symbols and higher strength buy margin
     against filters, noise and lossy codecs; there is no timing recovery yet, so speed changes break it. */
-namespace dubstep::multiband
+namespace basscarrier::multiband
 {
     constexpr int numBands = 4;
     constexpr double bandEdgesHz[numBands + 1] = { 50.0, 80.0, 120.0, 170.0, 240.0 };

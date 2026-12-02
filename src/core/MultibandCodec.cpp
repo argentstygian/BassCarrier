@@ -6,7 +6,7 @@
 #include <array>
 #include <cmath>
 
-namespace dubstep::multiband
+namespace basscarrier::multiband
 {
     namespace
     {
@@ -228,7 +228,7 @@ namespace dubstep::multiband
         const auto y = preamble::monoMix (input, numSamples);
         const auto maxStart = std::min<std::int64_t> ((std::int64_t) (maxStartSeconds * sampleRate), numSamples - minimum);
 
-        juce::String failure = "No multiband dubstep-data message found. Check that samples per symbol is set to the value "
+        juce::String failure = "No multiband BassCarrier message found. Check that samples per symbol is set to the value "
                                "used to encode (default " + juce::String (schemeDefaultSymbolLength (Scheme::multiband))
                                + "), and give the password if there is one: without it a protected message can't be found.";
         DecodeResult fallback;

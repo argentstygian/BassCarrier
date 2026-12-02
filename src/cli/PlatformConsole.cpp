@@ -15,7 +15,7 @@
  #pragma comment(lib, "shell32.lib")
 #endif
 
-namespace dubstep::console
+namespace basscarrier::console
 {
     void prepare()
     {

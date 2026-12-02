@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-namespace dubstep::console
+namespace basscarrier::console
 {
     /** Puts stdin and stdout in binary mode (decoded payloads and message files are raw bytes) and, on
         Windows, switches the console to UTF-8 so messages print as written. */
