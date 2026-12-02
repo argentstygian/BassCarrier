@@ -12,9 +12,12 @@ class DecodePanel final : public juce::Component,
 public:
     DecodePanel (Player&, juce::ThreadPool&);
 
-    /** Loads file with the given symbol length and decodes it. A non-empty password replaces the one in
-        the password field. */
-    void decodeFile (const juce::File& file, int symbolLength, const juce::String& password = {});
+    /** Loads file and decodes it with the settings shown. */
+    void decodeFile (const juce::File& file);
+
+    /** Decodes a file this app just encoded: shows its scheme and symbol length, and a non-empty password
+        replaces the one in the password field. */
+    void decodeEncodedFile (const juce::File& file, const dubstep::Settings& settings, const juce::String& password);
 
     void refreshPlayButtons();
 
@@ -38,7 +41,7 @@ private:
     juce::TextButton chooseButton { "Choose file..." }, playButton { "Play" };
     juce::Label fileLabel, messageHeading { {}, "Message" }, statsLabel, statusLabel;
     juce::Label passwordLabel { {}, "Password" };
-    CodecSettingsControls settingsControls;
+    CodecSettingsControls settingsControls { CodecSettingsControls::Purpose::decoding };
     juce::TextButton decodeButton { "Decode" }, saveButton { "Save message..." };
     juce::TextEditor resultEditor, passwordEditor;
 

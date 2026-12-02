@@ -32,9 +32,9 @@ MainComponent::MainComponent()
     };
 
     // After encoding, have the decode tab check the new file straight away.
-    encodePanel.onEncoded = [this] (const juce::File& file, int symbolLength, const juce::String& password)
+    encodePanel.onEncoded = [this] (const juce::File& file, const dubstep::Settings& settings, const juce::String& password)
     {
-        decodePanel.decodeFile (file, symbolLength, password);
+        decodePanel.decodeEncodedFile (file, settings, password);
     };
 
     setSize (780, 640);

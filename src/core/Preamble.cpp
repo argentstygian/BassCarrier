@@ -16,16 +16,20 @@ namespace dubstep::preamble
         using multiband::bandEdgesHz;
         using multiband::numBands;
 
-        /** Quietest a preamble burst is ever added, as an RMS level: -60 dBFS. */
-        constexpr double floorRms = 0.001;
+        /** How far under the music the preamble bursts go when a band is near-silent, and their minimum
+            (-56 dBFS, spread from -68 to -50 dBFS). Higher than the data's: without the preamble nothing is
+            found, so a quiet opening needs it most, and one second of it is too little to pile up. */
+        constexpr double floorBelowMusicDb = 32.0;
+        constexpr double minimumFloorRms = 0.0016;
         constexpr double taperFraction = 0.1;
         constexpr int embeddingRounds = 4;
         constexpr double symbolsPerSecond = 16.0;
         constexpr double boostDb = 6.0;
 
-        double sign (int band, int symbol)
+        double sign (int band, int symbol, const std::optional<CodeKey>& key)
         {
-            juce::Random random ((juce::int64) 0x9E3779B9LL + (juce::int64) band * 104729LL + (juce::int64) symbol * 1299709LL);
+            CodeStream random (key, (juce::int64) 0x9E3779B9LL + (juce::int64) band * 104729LL + (juce::int64) symbol * 1299709LL,
+                               CodeStream::preambleSign, (std::uint32_t) symbol, (std::uint32_t) band);
             return random.nextBool() ? 1.0 : -1.0;
         }
     }
@@ -45,9 +49,32 @@ namespace dubstep::preamble
         return (std::int64_t) symbols (dataSymbolLength, sampleRate) * symbolLength (dataSymbolLength, sampleRate);
     }
 
-    std::vector<float> bandNoise (int band, int seed, int length, double sampleRate)
+    double floorFor (double rms, double belowMusicDb, double minimumRms, juce::Random& random)
     {
-        juce::Random random ((juce::int64) 0x5EED5EEDLL + (juce::int64) band * 1000003LL + (juce::int64) seed * 7919LL);
+        const auto wobbleDb = (random.nextDouble() * 2.0 - 1.0) * 3.0;
+
+        // The minimum is spread too, over 18 dB (12 under to 6 over), or a quiet intro would be topped up to
+        // one fixed level: a pile-up of its own.
+        const auto minimumDb = random.nextDouble() * 18.0 - 12.0;
+
+        return std::max (minimumRms * juce::Decibels::decibelsToGain (minimumDb),
+                         rms * juce::Decibels::decibelsToGain (wobbleDb - belowMusicDb));
+    }
+
+    double rmsOf (const std::vector<double>& x, size_t start, int length)
+    {
+        double sum = 0.0;
+
+        for (int t = 0; t < length; ++t)
+            sum += x[start + (size_t) t] * x[start + (size_t) t];
+
+        return std::sqrt (sum / std::max (1, length));
+    }
+
+    std::vector<float> bandNoise (int band, int seed, int length, double sampleRate, const std::optional<CodeKey>& key)
+    {
+        CodeStream random (key, (juce::int64) 0x5EED5EEDLL + (juce::int64) band * 1000003LL + (juce::int64) seed * 7919LL,
+                           CodeStream::bandNoise, (std::uint32_t) (seed + 1), (std::uint32_t) band);
         std::vector<double> noise ((size_t) length);
 
         for (auto& v : noise)
@@ -100,7 +127,7 @@ namespace dubstep::preamble
     }
 
     void embed (const std::vector<double>& x, std::vector<double>& added, double sampleRate,
-                int dataSymbolLength, double strengthGain)
+                int dataSymbolLength, double strengthGain, const std::optional<CodeKey>& key)
     {
         const auto Lp = symbolLength (dataSymbolLength, sampleRate);
         const auto P = symbols (dataSymbolLength, sampleRate);
@@ -140,20 +167,22 @@ namespace dubstep::preamble
         std::array<std::vector<float>, numBands> carriers;
 
         for (int k = 0; k < numBands; ++k)
-            carriers[(size_t) k] = bandNoise (k, -1, Lp, sampleRate);
+            carriers[(size_t) k] = bandNoise (k, -1, Lp, sampleRate, key);
 
         const auto gain = strengthGain * juce::Decibels::decibelsToGain (boostDb);
+        juce::Random floorRandom (0xF1004LL);
 
         for (int j = 0; j < P; ++j)
         {
             const auto offset = (size_t) j * (size_t) Lp;
+            const auto floorRms = floorFor (rmsOf (x, offset, Lp), floorBelowMusicDb, minimumFloorRms, floorRandom);
 
             for (int round = 0; round < embeddingRounds; ++round)
             {
                 for (int k = 0; k < numBands; ++k)
                 {
                     const auto& c = carriers[(size_t) k];
-                    const auto s = sign (k, j);
+                    const auto s = sign (k, j, key);
                     const auto target = std::sqrt ((double) Lp) * std::max (floorRms, gain * bandRms[(size_t) (j * numBands + k)]);
                     double r = 0.0;
 
@@ -173,7 +202,7 @@ namespace dubstep::preamble
     }
 
     std::vector<Candidate> find (const std::vector<double>& y, double sampleRate, int dataSymbolLength,
-                                 std::int64_t maxStart, int maxCandidates)
+                                 std::int64_t maxStart, int maxCandidates, const std::optional<CodeKey>& key)
     {
         const auto Lp = symbolLength (dataSymbolLength, sampleRate);
         const auto P = symbols (dataSymbolLength, sampleRate);
@@ -201,7 +230,7 @@ namespace dubstep::preamble
             {
                 auto& b = lagged[(size_t) k];
                 b.assign (size * 2, 0.0f);
-                const auto c = bandNoise (k, -1, Lp, sampleRate);
+                const auto c = bandNoise (k, -1, Lp, sampleRate, key);
                 std::copy (c.begin(), c.end(), b.begin());
                 fft.performRealOnlyForwardTransform (b.data(), true);
 
@@ -225,7 +254,7 @@ namespace dubstep::preamble
 
         for (int j = 0; j < P; ++j)
             for (int k = 0; k < numBands; ++k)
-                signs[(size_t) (j * numBands + k)] = sign (k, j);
+                signs[(size_t) (j * numBands + k)] = sign (k, j, key);
 
         std::array<double, numBands> inverseRms {};
 

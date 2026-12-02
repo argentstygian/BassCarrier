@@ -29,14 +29,14 @@ namespace dubstep::preamble
 
     /** Band-limited pseudo-random noise for one multiband band, tapered at both ends, unit energy. The
         same (band, seed) always gives the same waveform. Seed -1 is the preamble carrier. */
-    std::vector<float> bandNoise (int band, int seed, int length, double sampleRate);
+    std::vector<float> bandNoise (int band, int seed, int length, double sampleRate, const std::optional<CodeKey>& key);
 
     /** The average of all channels over the first numSamples samples. */
     std::vector<double> monoMix (const juce::AudioBuffer<float>& input, std::int64_t numSamples);
 
     /** Adds the preamble to the start of `added`, shaped to the music x (both at least length() long). */
     void embed (const std::vector<double>& x, std::vector<double>& added, double sampleRate,
-                int dataSymbolLength, double strengthGain);
+                int dataSymbolLength, double strengthGain, const std::optional<CodeKey>& key);
 
     struct Candidate
     {
@@ -47,7 +47,16 @@ namespace dubstep::preamble
     /** The likeliest preamble starts between 0 and maxStart, best first. y must hold at least
         maxStart + length() samples. */
     std::vector<Candidate> find (const std::vector<double>& y, double sampleRate, int dataSymbolLength,
-                                 std::int64_t maxStart, int maxCandidates);
+                                 std::int64_t maxStart, int maxCandidates, const std::optional<CodeKey>& key);
+
+    /** The least a symbol's carriers are pushed, as an RMS level: belowMusicDb under the music's broadband
+        RMS over the symbol (rms), give or take a random 3 dB, and never below minimumRms, itself spread at
+        random from 12 dB under to 6 dB over. Following the music, and never one fixed level, leaves no
+        telltale pile-up of quiet passages at one level. */
+    double floorFor (double rms, double belowMusicDb, double minimumRms, juce::Random& random);
+
+    /** RMS of x over [start, start + length). */
+    double rmsOf (const std::vector<double>& x, size_t start, int length);
 
     std::uint32_t readBits (const std::vector<bool>& bits, size_t start, int count);
 

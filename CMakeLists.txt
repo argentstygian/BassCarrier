@@ -51,8 +51,12 @@ target_sources(dubstep_core INTERFACE
     src/core/AudioFiles.h
     src/core/Bench.cpp
     src/core/Bench.h
+    src/core/CodeStream.cpp
+    src/core/CodeStream.h
     src/core/Crypto.cpp
     src/core/Crypto.h
+    src/core/Detect.cpp
+    src/core/Detect.h
     src/core/DpskCodec.cpp
     src/core/DpskCodec.h
     src/core/DubstepCodec.cpp

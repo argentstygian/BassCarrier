@@ -14,9 +14,36 @@ namespace dubstep::dpsk
     {
         using Complex = std::complex<double>;
 
-        /** Quietest a bit's bins are ever left, as an RMS level: -50 dBFS. */
-        constexpr double floorRms = 0.00316;
+        /** Near-silent bits are topped up to (this - strength) dB under the music's broadband level (see
+            preamble::floorFor): 22 dB under at the default -10 dB, 32 dB at -20. A higher floor survives
+            more noise in quiet passages and adds more bass where the music has little. Never below -60 dBFS (spread from -72 to -54). */
+        constexpr double floorBelowMusicAtZeroDb = 12.0;
+        constexpr double minimumFloorRms = 0.001;
         constexpr double taperFraction = 0.1;
+
+        /** The longest gap before a data symbol, as a fraction of the symbol length. */
+        constexpr int maxGapDivisor = 5;
+
+        /** Data symbols that carry the magic and length (32 bits), whose gaps the decoder needs before it
+            knows the frame length. */
+        constexpr int headerSymbols = 8;
+
+        /** A fixed set of count gaps from 0 to maxGap, evenly spread, shuffled by the stream. */
+        std::vector<int> shuffledGaps (int count, int maxGap, const std::optional<CodeKey>& key, std::uint32_t part)
+        {
+            std::vector<int> gaps ((size_t) std::max (0, count));
+
+            for (int i = 0; i < count; ++i)
+                gaps[(size_t) i] = (int) ((double) maxGap * (i + 0.5) / count);
+
+            CodeStream random (key, (juce::int64) 0x6A770000LL + (juce::int64) part * 65537LL + count,
+                               CodeStream::symbolGaps, part, (std::uint32_t) count);
+
+            for (int i = count - 1; i > 0; --i)
+                std::swap (gaps[(size_t) i], gaps[(size_t) random.nextInt (i + 1)]);
+
+            return gaps;
+        }
 
         /** Rounds of informed embedding: the four bits' bins leak into each other a little through the window. */
         constexpr int embeddingRounds = 4;
@@ -131,9 +158,16 @@ namespace dubstep::dpsk
                 return sum;
             }
 
-            /** How far a bit's bins can sink before the floor tops them up: the norm a -60 dBFS RMS signal spread
-                over them would have. */
-            double floorNorm() const { return floorRms * windowSum / std::sqrt (2.0); }
+            /** How far a bit's bins can sink before the floor tops them up: the norm a signal of this RMS level
+                in them would have. */
+            double floorNorm (double rms) const { return rms * windowSum / std::sqrt (2.0); }
+
+            /** Turns a symbol's bins by the phase a steady tone at each bin's frequency gains over `gap` samples. */
+            void advance (std::vector<Complex>& Y, int gap) const
+            {
+                for (int i = 0; i < count; ++i)
+                    Y[(size_t) i] *= std::polar (1.0, juce::MathConstants<double>::twoPi * (double) (first + i) * gap / L);
+            }
 
             int bitBins (int bit) const { return (count - bit + bitsPerSymbol - 1) / bitsPerSymbol; }
 
@@ -145,9 +179,10 @@ namespace dubstep::dpsk
         };
 
         /** The +-1 spreading code of one symbol's bins. */
-        std::vector<double> codesFor (int symbol, int count)
+        std::vector<double> codesFor (int symbol, int count, const std::optional<CodeKey>& key)
         {
-            juce::Random random ((juce::int64) 0xD95C0DELL + (juce::int64) symbol * 7919LL);
+            CodeStream random (key, (juce::int64) 0xD95C0DELL + (juce::int64) symbol * 7919LL,
+                               CodeStream::spreadingCode, (std::uint32_t) symbol);
             std::vector<double> c ((size_t) count);
 
             for (auto& v : c)
@@ -169,20 +204,56 @@ namespace dubstep::dpsk
         return {};
     }
 
-    int payloadCapacity (std::int64_t numSamples, int symbolLength, double sampleRate)
+    std::vector<std::int64_t> symbolStarts (int dataSymbols, int symbolLength, const std::optional<CodeKey>& key)
     {
-        if (symbolLength <= 0 || numSamples <= 0 || ! (sampleRate > 0.0))
-            return 0;
+        const auto maxGap = symbolLength / maxGapDivisor;
+        const auto header = std::min (dataSymbols, headerSymbols);
+        const auto headerGaps = shuffledGaps (header, maxGap, key, 0);
+        const auto restGaps = shuffledGaps (dataSymbols - header, maxGap, key, 1);
 
-        const auto dataSymbols = (numSamples - preamble::length (symbolLength, sampleRate)) / symbolLength - 1;
-        const auto spareBits = dataSymbols * bitsPerSymbol - frameOverheadBits;
-        return (int) std::clamp<std::int64_t> (spareBits / 8, 0, maxPayloadBytes);
+        std::vector<std::int64_t> starts { 0 };
+
+        for (int s = 1; s <= dataSymbols; ++s)
+        {
+            const auto gap = s <= header ? headerGaps[(size_t) (s - 1)] : restGaps[(size_t) (s - 1 - header)];
+            starts.push_back (starts.back() + symbolLength + gap);
+        }
+
+        return starts;
+    }
+
+    double meanSymbolSpacing (int symbolLength)
+    {
+        return symbolLength + 0.5 * (symbolLength / maxGapDivisor);
     }
 
     std::int64_t encodedLength (int payloadBytes, int symbolLength, double sampleRate)
     {
         const auto frameBits = (size_t) frameOverheadBits + (size_t) payloadBytes * 8;
-        return preamble::length (symbolLength, sampleRate) + (std::int64_t) (1 + dataSymbolsFor (frameBits)) * symbolLength;
+        return preamble::length (symbolLength, sampleRate)
+               + symbolStarts (dataSymbolsFor (frameBits), symbolLength, std::nullopt).back() + symbolLength;
+    }
+
+    int payloadCapacity (std::int64_t numSamples, int symbolLength, double sampleRate)
+    {
+        if (symbolLength <= 0 || numSamples <= 0 || ! (sampleRate > 0.0)
+            || encodedLength (0, symbolLength, sampleRate) > numSamples)
+            return 0;
+
+        // The longest payload that still fits.
+        int low = 0, high = maxPayloadBytes;
+
+        while (low < high)
+        {
+            const auto mid = (low + high + 1) / 2;
+
+            if (encodedLength (mid, symbolLength, sampleRate) <= numSamples)
+                low = mid;
+            else
+                high = mid - 1;
+        }
+
+        return low;
     }
 
     juce::Result encode (const juce::AudioBuffer<float>& input, double sampleRate,
@@ -204,7 +275,8 @@ namespace dubstep::dpsk
         const auto bits = buildFrameBits (payload, encrypted);
         const auto dataSymbols = dataSymbolsFor (bits.size());
         const auto preambleLength = preamble::length (L, sampleRate);
-        const auto touched = preambleLength + (std::int64_t) (1 + dataSymbols) * L;
+        const auto starts = symbolStarts (dataSymbols, L, settings.codeKey);
+        const auto touched = preambleLength + starts.back() + L;
 
         if (touched > numSamples)
             return juce::Result::fail ("The message needs " + juce::String ((double) touched / sampleRate, 1)
@@ -217,7 +289,8 @@ namespace dubstep::dpsk
         std::vector<double> added ((size_t) touched, 0.0);
         const auto margin = juce::Decibels::decibelsToGain (settings.strengthDb, -1000.0);
 
-        preamble::embed (x, added, sampleRate, L, margin);
+        preamble::embed (x, added, sampleRate, L, margin, settings.codeKey);
+        juce::Random floorLevelRandom (0xF1006LL);
 
         const Bins bins (L, sampleRate);
         const auto count = bins.size();
@@ -230,20 +303,25 @@ namespace dubstep::dpsk
         // Symbol 0 is the reference; symbols 1.. carry the frame, each compared with the one before.
         for (int s = 0; s <= dataSymbols; ++s)
         {
-            const auto offset = (size_t) (preambleLength + (std::int64_t) s * L);
+            const auto offset = (size_t) (preambleLength + starts[(size_t) s]);
 
             for (int t = 0; t < L; ++t)
                 buffer[(size_t) t] = x[offset + (size_t) t] + added[offset + (size_t) t];
 
             bins.analyze (buffer.data(), Y);
 
+            if (s > 0)
+                bins.advance (R, (int) (starts[(size_t) s] - starts[(size_t) s - 1] - L));
+
             // Top up near-silent bits so they always have a phase to compare.
             juce::Random floorRandom ((juce::int64) 0xF100DLL + (juce::int64) s * 104729LL);
+            const auto floorRms = preamble::floorFor (preamble::rmsOf (x, offset, L), floorBelowMusicAtZeroDb - settings.strengthDb,
+                                                          minimumFloorRms, floorLevelRandom);
             bool floored = false;
 
             for (int b = 0; b < bitsPerSymbol; ++b)
             {
-                if (bins.norm (Y, b) >= bins.floorNorm())
+                if (bins.norm (Y, b) >= bins.floorNorm (floorRms))
                     continue;
 
                 const auto amplitude = floorRms * std::sqrt (2.0 / std::max (1, bins.bitBins (b)));
@@ -268,7 +346,7 @@ namespace dubstep::dpsk
 
             if (s > 0)
             {
-                const auto c = codesFor (s, count);
+                const auto c = codesFor (s, count, settings.codeKey);
 
                 for (int b = 0; b < bitsPerSymbol; ++b)
                 {
@@ -329,7 +407,7 @@ namespace dubstep::dpsk
 
         multiband::addToAllChannels (input, added, result);
         result.bitsWritten = (int) bits.size();
-        result.bitsAvailable = (int) std::max<std::int64_t> (0, ((numSamples - preambleLength) / L - 1) * bitsPerSymbol);
+        result.bitsAvailable = frameOverheadBits + 8 * payloadCapacity (numSamples, L, sampleRate);
         return juce::Result::ok();
     }
 
@@ -342,7 +420,8 @@ namespace dubstep::dpsk
         const auto numSamples = (std::int64_t) input.getNumSamples();
         const auto L = settings.symbolLength;
         const auto preambleLength = preamble::length (L, sampleRate);
-        const auto minimum = preambleLength + (std::int64_t) (1 + dataSymbolsFor ((size_t) frameOverheadBits)) * L;
+        const auto minimum = encodedLength (0, L, sampleRate);
+        const auto headerStarts = symbolStarts (headerSymbols, L, settings.codeKey);
 
         if (input.getNumChannels() == 0 || numSamples < minimum)
             return juce::Result::fail ("The file is too short to hold a DPSK message at a symbol length of "
@@ -352,8 +431,9 @@ namespace dubstep::dpsk
         const auto maxStart = std::min<std::int64_t> ((std::int64_t) (multiband::maxStartSeconds * sampleRate), numSamples - minimum);
         const Bins bins (L, sampleRate);
 
-        juce::String failure = "No DPSK dubstep-data message found. Check that samples per bit is set to the value "
-                               "used to encode (default " + juce::String (defaultSymbolLength) + ").";
+        juce::String failure = "No DPSK dubstep-data message found. Check that samples per symbol is set to the value "
+                               "used to encode (default " + juce::String (schemeDefaultSymbolLength (Scheme::dpsk))
+                               + "), and give the password if there is one: without it a protected message can't be found.";
 
         enum class Outcome { nothing, frame };
 
@@ -373,15 +453,18 @@ namespace dubstep::dpsk
             std::vector<bool> bits;
             std::vector<double> strengths;
             int symbol = 0;
+            auto starts = headerStarts;  // Until the length is known.
 
             auto readSymbol = [&]() -> bool
             {
-                if (! preamble::readResampled (y, base + (double) (symbol + 1) * L * rate, rate, L, buffer))
+                if ((size_t) symbol + 1 >= starts.size()
+                    || ! preamble::readResampled (y, base + (double) starts[(size_t) symbol + 1] * rate, rate, L, buffer))
                     return false;
 
                 ++symbol;
                 bins.analyze (buffer.data(), Y);
-                const auto c = codesFor (symbol, bins.size());
+                bins.advance (R, (int) (starts[(size_t) symbol] - starts[(size_t) symbol - 1] - L));
+                const auto c = codesFor (symbol, bins.size(), settings.codeKey);
 
                 for (int b = 0; b < bitsPerSymbol; ++b)
                 {
@@ -413,6 +496,7 @@ namespace dubstep::dpsk
 
             const auto length = (size_t) preamble::readBits (bits, 16, 16);
             const auto frameBits = (size_t) frameOverheadBits + length * 8;
+            starts = symbolStarts (dataSymbolsFor (frameBits), L, settings.codeKey);
 
             if (! readUpTo (frameBits))
             {
@@ -458,7 +542,7 @@ namespace dubstep::dpsk
         };
 
         // First at the original speed, every candidate.
-        const auto candidates = preamble::find (y, sampleRate, L, maxStart, 8);
+        const auto candidates = preamble::find (y, sampleRate, L, maxStart, 8, settings.codeKey);
 
         for (const auto& candidate : candidates)
         {
@@ -499,7 +583,7 @@ namespace dubstep::dpsk
                     if (! preamble::readResampled (y, 0.0, syncRate, (int) (searchStart + preambleLength), stretched))
                         continue;
 
-                    locks = preamble::find (stretched, sampleRate, L, searchStart, candidatesToSearch);
+                    locks = preamble::find (stretched, sampleRate, L, searchStart, candidatesToSearch, settings.codeKey);
 
                     for (auto& lock : locks)
                         lock.start = (std::int64_t) std::llround ((double) lock.start * syncRate);

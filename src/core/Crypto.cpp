@@ -123,4 +123,11 @@ namespace dubstep::crypto
         plain = std::move (out);
         return juce::Result::ok();
     }
+
+    std::array<std::uint8_t, 32> codeKey (const juce::String& password)
+    {
+        // Fixed, and different from any message salt's purpose. Part of the format.
+        static constexpr std::uint8_t salt[saltBytes] { 'd', 'u', 'b', 's', 't', 'e', 'p', '-', 'c', 'o', 'd', 'e', 's', ' ', 'v', '1' };
+        return deriveKey (password, salt);
+    }
 }

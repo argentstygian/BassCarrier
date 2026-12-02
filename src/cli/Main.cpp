@@ -2,6 +2,8 @@
 #include "AudioFiles.h"
 #include "Bench.h"
 #include "Crypto.h"
+#include "Detect.h"
+#include "DpskCodec.h"
 #include "DubstepCodec.h"
 #include "MultibandCodec.h"
 #include "PlatformConsole.h"
@@ -20,7 +22,9 @@ Usage:
   dubstep-data decode <encoded-track> [-o <file>] [options]
   dubstep-data capacity <track> [options]
   dubstep-data analyze <original> <encoded>
-  dubstep-data bench <track> [-n <bytes> | -m <text>] [--csv <file>] [options]
+  dubstep-data bench <track> [-n <bytes> | -m <text>] [-p <password>] [--csv <file>] [options]
+  dubstep-data preview <track> <folder> [-m <text>] [-p <password>] [--versions <list>] [--seconds <s>] [--from <s>]
+  dubstep-data detect <track> [--original <file>] [-s <samples>] [--seconds <s>]
 
 encode    Hides the message in <track> and writes <output> (.wav, .aiff or .flac).
 decode    Finds the message and writes it to stdout, or to the -o file.
@@ -28,36 +32,54 @@ capacity  Shows how many bytes fit in <track>.
 analyze   Measures how much an encode changed a track: SNR, error level, spectral
           distance, loudness and per-band levels.
 bench     Encodes <track> in memory with a known message (random bytes, 32 by default),
-          analyzes it, then decodes it after gain, noise, filters, resampling, speed
-          changes, mono and lossy Ogg Vorbis, and counts the bit errors.
+          analyzes it, runs the detect checks on the original and the encoded copy, then
+          decodes it after gain, noise, filters, resampling, speed changes, mono and lossy
+          Ogg Vorbis, and counts the bit errors.
+preview   For listening tests: writes an excerpt of <track> (60 s from the start by
+          default) to <folder> as "<name> [original].flac", plus one encoded copy per
+          version, and prints how much each changed and whether it decodes. --versions
+          is a comma list of schemes with optional strengths (default
+          "dpsk,dpsk:-20,multiband,bass").
+detect    Steganalysis: checks whether <track> looks like it carries a message, without
+          the original. Runs this program's decoder, then two blind checks on the
+          50-240 Hz band: how strongly a change there repeats at a fixed period (scored
+          as a z-score against all periods; symbol boundaries repeat exactly), and
+          whether its level histogram has a spike. Music has rhythm of its own, so
+          compare with the original where you can (bench does).
 
 Options:
   -m, --message <text>       Message to hide.
   -f, --message-file <file>  Hide the bytes of <file> instead. Use - to read stdin.
   -o, --out <file>           (decode) Write the message to <file> instead of stdout.
   -p, --password <text>      Encrypt the message with this password (encode), or decrypt it (decode).
+                             The password also keys the codes that say where the message is, so
+                             without it nobody can even find it, this program included.
       --password-file <file> Read the password from the first line of <file> instead.
-  -s, --symbol <samples>     Samples per bit, 1024 or more (default 5500). Decode with the same value.
-  -c, --cutoff <hz>          (bass scheme) Low band that carries the data, 20-1000 Hz (default 100).
-      --scheme <bass|multiband|dpsk>
-                             How the data is hidden (default bass). bass flips the sign of the whole
-                             lifted bassline; multiband adds quiet noise-like carriers in four bands
-                             from 50 to 240 Hz, shaped to follow the music; dpsk nudges the phase of
-                             the music's own 50-240 Hz bins from one symbol to the next. decode tries
-                             all three unless --scheme is given.
-      --strength <db>        (multiband, dpsk) How hard to push, -40 to 0 dB (default -20): the
-                             carrier level against the music, or for dpsk the phase margin. Higher
-                             survives more, lower changes the track less.
+      --scheme <dpsk|multiband|bass>
+                             How the data is hidden (default dpsk). dpsk nudges the phase of the
+                             music's own 50-240 Hz content from one half-second to the next, which
+                             survives filters, lossy codecs and speed changes with little audible
+                             change; multiband adds quiet noise-like carriers in four bands from 50
+                             to 240 Hz; bass is the original trick, flipping the sign of the whole
+                             lifted bassline. decode tries all three unless --scheme is given.
+  -s, --symbol <samples>     Samples per symbol, 1024 or more (default 22050 for dpsk and multiband,
+                             which carry 4 bits per symbol; 5500 for bass, 1 bit per symbol).
+                             Decode with the same value.
+      --strength <db>        (dpsk, multiband) How hard to push, -40 to 0 dB (default -10): the
+                             phase margin for dpsk, or the carrier level against the music for
+                             multiband. Higher survives more, lower changes the track less.
+  -c, --cutoff <hz>          (bass) Low band that carries the data, 20-1000 Hz (default 100).
   -b, --bits <16|24|32>      (encode) Output bit depth (default 24; 32 is float WAV).
   -n, --random <bytes>       (bench) Size of the random test message (default 32).
       --csv <file>           (bench) Also write the results as CSV.
+      --original <file>      (detect) Also run the blind checks on the original, for comparison.
   -h, --help                 Show this help.
   -v, --version              Show the version.
 
 A password adds 32 bytes to the message. Other programs on this computer can see a password given
 with -p, so prefer --password-file on shared machines.
 
-Input can be WAV, AIFF, FLAC, Ogg, and on Windows also MP3, M4A and WMA.
+Input can be WAV, AIFF, FLAC, Ogg, and on Windows also MP3 and WMA.
 Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes are still written,
 unless the message is password-protected), 3 password missing or wrong.
 )";
@@ -145,9 +167,12 @@ unless the message is password-protected), 3 password missing or wrong.
         return juce::File::getCurrentWorkingDirectory().getChildFile (path);
     }
 
+    /** The settings from the options. The scheme defaults to DPSK; a symbol length and strength that weren't
+        given stay at "the scheme's default" (see dubstep::withDefaults). */
     dubstep::Settings takeSettings (Arguments& args, bool* schemeGiven = nullptr)
     {
         dubstep::Settings settings;
+        settings.scheme = dubstep::Scheme::dpsk;
 
         auto scheme = args.take ("--scheme", "--scheme");
 
@@ -256,7 +281,7 @@ unless the message is password-protected), 3 password missing or wrong.
         auto messageFile = args.take ("-f", "--message-file");
         auto bits = args.take ("-b", "--bits");
         const auto password = takePassword (args);
-        const auto settings = takeSettings (args);
+        auto settings = dubstep::withDefaults (takeSettings (args));
         const auto files = args.positionals (2, "encode");
 
         if (message.has_value() == messageFile.has_value())
@@ -307,6 +332,9 @@ unless the message is password-protected), 3 password missing or wrong.
                 fail (result.getErrorMessage());
 
             payload = std::move (sealed);
+
+            // Hide where the message is, too: only the password finds it.
+            settings.codeKey = dubstep::crypto::codeKey (*password);
         }
 
         dubstep::EncodeResult encoded;
@@ -347,12 +375,46 @@ unless the message is password-protected), 3 password missing or wrong.
         dubstep::DecodeResult decoded;
         auto usedScheme = settings.scheme;
 
-        if (auto result = schemeGiven ? dubstep::decode (track.buffer, track.sampleRate, settings, decoded)
-                                      : dubstep::decodeAnyScheme (track.buffer, track.sampleRate, settings, decoded, usedScheme);
-            result.failed())
+        auto attempt = [&] (const dubstep::Settings& s, dubstep::DecodeResult& d, dubstep::Scheme& used)
+        {
+            used = s.scheme;
+            return schemeGiven ? dubstep::decode (track.buffer, track.sampleRate, s, d)
+                               : dubstep::decodeAnyScheme (track.buffer, track.sampleRate, s, d, used);
+        };
+
+        // With a password, look with the codes it keys first (a protected message), then with the public
+        // codes (a plain message, which doesn't need one).
+        auto result = juce::Result::fail ({});
+
+        if (password)
+        {
+            auto keyed = settings;
+            keyed.codeKey = dubstep::crypto::codeKey (*password);
+            result = attempt (keyed, decoded, usedScheme);
+        }
+
+        if (result.failed() || ! decoded.crcOk)
+        {
+            dubstep::DecodeResult plain;
+            auto plainScheme = settings.scheme;
+            const auto plainResult = attempt (settings, plain, plainScheme);
+
+            if (plainResult.wasOk() && (result.failed() || plain.crcOk))
+            {
+                decoded = std::move (plain);
+                usedScheme = plainScheme;
+                result = plainResult;
+            }
+            else if (result.failed())
+            {
+                result = plainResult;
+            }
+        }
+
+        if (result.failed())
             fail (result.getErrorMessage());
 
-        if (! schemeGiven && usedScheme != settings.scheme)
+        if (! schemeGiven)
             note ("Decoded with the " + dubstep::schemeName (usedScheme) + " scheme.");
 
         const auto stats = "at " + dubstep::formatDuration ((double) decoded.startSample / track.sampleRate)
@@ -378,8 +440,8 @@ unless the message is password-protected), 3 password missing or wrong.
 
             std::vector<std::uint8_t> plain;
 
-            if (auto result = dubstep::crypto::open (decoded.payload, *password, plain); result.failed())
-                fail (result.getErrorMessage(), exitPassword);
+            if (auto opened = dubstep::crypto::open (decoded.payload, *password, plain); opened.failed())
+                fail (opened.getErrorMessage(), exitPassword);
 
             decoded.payload = std::move (plain);
         }
@@ -417,7 +479,7 @@ unless the message is password-protected), 3 password missing or wrong.
 
     int runCapacity (Arguments& args)
     {
-        const auto settings = takeSettings (args);
+        const auto settings = dubstep::withDefaults (takeSettings (args));
         const auto files = args.positionals (1, "capacity");
         const auto input = resolve (files[0]);
         const auto track = load (input);
@@ -454,6 +516,32 @@ unless the message is password-protected), 3 password missing or wrong.
 
         const auto k = value / 1000.0;
         return (k == std::floor (k) ? juce::String ((int) k) : juce::String (k, 1)) + "k";
+    }
+
+    juce::String rhythmText (const dubstep::detect::Rhythm& r, bool withPeriod)
+    {
+        if (r.periodSamples <= 0.0)
+            return "-";
+
+        auto text = "z " + juce::String (r.z, 1);
+
+        if (withPeriod)
+            text << " every " << juce::String (juce::roundToInt (r.periodSamples));
+
+        return text;
+    }
+
+    juce::String knownAlgorithmText (const dubstep::detect::KnownAlgorithm& k)
+    {
+        if (! k.found)
+            return "nothing";
+
+        return (k.crcOk ? "finds it (" : "finds a damaged one (") + dubstep::schemeName (k.scheme) + ")";
+    }
+
+    juce::String pileupText (const dubstep::detect::LowBandStats& s)
+    {
+        return juce::String (s.pileup, 2) + (s.pileup > 1.0 ? " at " + juce::String ((int) s.pileupLevelDb) + " dBFS" : juce::String());
     }
 
     void printQuality (const dubstep::analysis::QualityReport& r, double sampleRate)
@@ -507,8 +595,12 @@ unless the message is password-protected), 3 password missing or wrong.
         auto message = args.take ("-m", "--message");
         auto randomBytes = args.take ("-n", "--random");
         auto csv = args.take ("--csv", "--csv");
-        const auto settings = takeSettings (args);
+        const auto password = takePassword (args);
+        auto settings = dubstep::withDefaults (takeSettings (args));
         const auto files = args.positionals (1, "bench");
+
+        if (password)
+            settings.codeKey = dubstep::crypto::codeKey (*password);
 
         if (message && randomBytes)
             fail ("bench takes -m <text> or -n <bytes>, not both.");
@@ -565,6 +657,56 @@ unless the message is password-protected), 3 password missing or wrong.
         for (int ch = 0; ch < excerpt.getNumChannels(); ++ch)
             excerpt.copyFrom (ch, 0, encoded.audio, ch, 0, keep);
 
+        {
+            juce::AudioBuffer<float> originalExcerpt (track.buffer.getNumChannels(), keep);
+
+            for (int ch = 0; ch < originalExcerpt.getNumChannels(); ++ch)
+                originalExcerpt.copyFrom (ch, 0, track.buffer, ch, 0, keep);
+
+            // DPSK symbols are spaced at random, so look at the average spacing as well as the symbol length.
+            std::vector<double> periods { (double) settings.symbolLength };
+
+            if (settings.scheme == dubstep::Scheme::dpsk)
+                periods.push_back (std::round (dubstep::dpsk::meanSymbolSpacing (settings.symbolLength)));
+
+            const auto before = dubstep::detect::lowBand (originalExcerpt, track.sampleRate, periods, 1.0e9);
+            const auto after = dubstep::detect::lowBand (excerpt, track.sampleRate, periods, 1.0e9);
+            // The attacker's view: this program, but not the password.
+            auto attacker = settings;
+            attacker.codeKey.reset();
+            const auto decodedBefore = dubstep::detect::runDecoder (originalExcerpt, track.sampleRate, attacker);
+            const auto decodedAfter = dubstep::detect::runDecoder (excerpt, track.sampleRate, attacker);
+
+            const auto row = [] (const juce::String& name, const juce::String& a, const juce::String& b)
+            {
+                return ("  " + name.paddedRight (' ', 30) + a.paddedRight (' ', 28) + b + "\n").toStdString();
+            };
+
+            std::cout << "\n" << (("Detectability (first " + dubstep::formatDuration (after.seconds) + ")").paddedRight (' ', 32)
+                                  + juce::String ("Original").paddedRight (' ', 28) + "Encoded\n").toStdString()
+                      << row ("This program, no password", knownAlgorithmText (decodedBefore), knownAlgorithmText (decodedAfter));
+
+            for (size_t i = 0; i < periods.size(); ++i)
+                std::cout << row ("Rhythm at " + juce::String ((int) periods[i]) + " samples",
+                                  rhythmText (before.at[i], false), rhythmText (after.at[i], false));
+
+            std::cout << row ("Strongest rhythm", rhythmText (before.strongest, true), rhythmText (after.strongest, true))
+                      << row ("Level pile-up", after.pileup > 1.0 ? juce::String (before.pileupAt (after.pileupLevelDb), 2) + " at the same level"
+                                                                  : pileupText (before),
+                              pileupText (after));
+
+            bool standsOut = false;
+
+            for (size_t i = 0; i < periods.size(); ++i)
+                standsOut = standsOut || (after.at[i].periodSamples > 0.0 && after.at[i].z >= 5.0 && after.at[i].z - before.at[i].z >= 3.0);
+
+            if (before.enough && after.enough && after.at[0].periodSamples > 0.0)
+                std::cout << (standsOut
+                                ? "  The symbol period stands out (z 5 or more, and 3 above the original): someone who guessed it would\n"
+                                  "  see a rhythm the music doesn't have.\n"
+                                : "  The symbol period doesn't stand out from the periods around it.\n");
+        }
+
         const dubstep::bench::Decoder decoder = [settings] (const juce::AudioBuffer<float>& audio, double rate, dubstep::DecodeResult& out)
         {
             return dubstep::decode (audio, rate, settings, out);
@@ -605,6 +747,292 @@ unless the message is password-protected), 3 password missing or wrong.
         if (csv && ! resolve (*csv).replaceWithText (csvText))
             fail ("Can't write " + *csv);
 
+        return 0;
+    }
+
+    struct PreviewVersion
+    {
+        dubstep::Settings settings;
+        juce::String label;
+    };
+
+    /** "dpsk,dpsk:-20,multiband,bass": schemes, each with an optional strength in dB. */
+    std::vector<PreviewVersion> parsePreviewVersions (const juce::String& list)
+    {
+        std::vector<PreviewVersion> versions;
+
+        for (auto item : juce::StringArray::fromTokens (list, ",", {}))
+        {
+            item = item.trim();
+            const auto name = item.upToFirstOccurrenceOf (":", false, false).trim().toLowerCase();
+            dubstep::Settings settings;
+
+            if (name == "dpsk")
+                settings.scheme = dubstep::Scheme::dpsk;
+            else if (name == "multiband")
+                settings.scheme = dubstep::Scheme::multiband;
+            else if (name == "bass")
+                settings.scheme = dubstep::Scheme::bass;
+            else
+                fail ("--versions takes dpsk, multiband and bass, each optionally with :<strength dB>, got \"" + item + "\".");
+
+            if (item.containsChar (':'))
+            {
+                const auto strength = item.fromFirstOccurrenceOf (":", false, false).trim();
+
+                if (strength.isEmpty() || ! strength.containsOnly ("-0123456789."))
+                    fail ("The strength in \"" + item + "\" must be a number in dB.");
+
+                settings.strengthDb = strength.getDoubleValue();
+            }
+
+            settings = dubstep::withDefaults (settings);
+            versions.push_back ({ settings, settings.scheme == dubstep::Scheme::bass
+                                                ? juce::String ("bass")
+                                                : name + " " + juce::String (settings.strengthDb, 0) + " dB" });
+        }
+
+        if (versions.empty())
+            fail ("--versions needs at least one scheme.");
+
+        return versions;
+    }
+
+    double takeSeconds (Arguments& args, const juce::String& option, double fallback)
+    {
+        auto value = args.take (option, option);
+
+        if (! value)
+            return fallback;
+
+        if (value->isEmpty() || ! value->containsOnly ("0123456789.") || value->getDoubleValue() < 0.0)
+            fail (option + " needs a number of seconds, got \"" + *value + "\".");
+
+        return value->getDoubleValue();
+    }
+
+    int runPreview (Arguments& args)
+    {
+        auto message = args.take ("-m", "--message");
+        auto versionList = args.take ("--versions", "--versions");
+        const auto password = takePassword (args);
+        const auto seconds = takeSeconds (args, "--seconds", 60.0);
+        const auto from = takeSeconds (args, "--from", 0.0);
+        const auto files = args.positionals (2, "preview");
+
+        auto versions = parsePreviewVersions (versionList ? *versionList : juce::String ("dpsk,dpsk:-20,multiband,bass"));
+
+        if (password)
+        {
+            const auto key = dubstep::crypto::codeKey (*password);
+
+            for (auto& version : versions)
+                version.settings.codeKey = key;
+        }
+        const auto input = resolve (files[0]);
+        const auto outDir = resolve (files[1]);
+        const auto track = load (input);
+        const auto sampleRate = track.sampleRate;
+
+        const auto start = (std::int64_t) (from * sampleRate);
+        const auto length = (int) std::min<std::int64_t> ((std::int64_t) track.buffer.getNumSamples() - start,
+                                                          (std::int64_t) (seconds * sampleRate));
+
+        if (seconds <= 0.0 || length <= 0)
+            fail ("The excerpt is empty: the track is " + dubstep::formatDuration (track.buffer.getNumSamples() / sampleRate) + " long.");
+
+        juce::AudioBuffer<float> excerpt (track.buffer.getNumChannels(), length);
+
+        for (int ch = 0; ch < excerpt.getNumChannels(); ++ch)
+            excerpt.copyFrom (ch, 0, track.buffer, ch, (int) start, length);
+
+        if (! outDir.createDirectory())
+            fail ("Can't create " + outDir.getFullPathName());
+
+        const auto text = (message ? *message : juce::String ("dubstep-data listening test")).toStdString();
+        std::vector<std::uint8_t> payload (text.begin(), text.end());
+
+        if (password)
+        {
+            std::vector<std::uint8_t> sealed;
+
+            if (auto result = dubstep::crypto::seal (payload, *password, sealed); result.failed())
+                fail (result.getErrorMessage());
+
+            payload = std::move (sealed);
+        }
+        const auto base = juce::File::createLegalFileName (input.getFileNameWithoutExtension());
+
+        auto write = [&] (const juce::AudioBuffer<float>& audio, const juce::String& label)
+        {
+            const auto file = outDir.getChildFile (base + " [" + label + "].flac");
+
+            if (auto result = dubstep::writeAudioFile (file, audio, sampleRate, 24); result.failed())
+                fail (result.getErrorMessage());
+        };
+
+        // Decoded MP3s and float files of loud masters often peak above full scale. Bring such an excerpt down
+        // to the encoder's clip limit first, so the original isn't hard-clipped when written and every file
+        // starts from the same audio.
+        constexpr float peakLimit = 0.98f;
+        auto sourceGainDb = 0.0f;
+
+        if (const auto peak = excerpt.getMagnitude (0, length); peak > peakLimit)
+        {
+            sourceGainDb = juce::Decibels::gainToDecibels (peakLimit / peak);
+            excerpt.applyGain (peakLimit / peak);
+        }
+
+        // Encode every version first. The encoder turns a version down if the data would make it clip; to
+        // keep loudness out of the comparison, every file then gets the gain of the most turned-down one.
+        std::vector<std::pair<const PreviewVersion*, dubstep::EncodeResult>> encodedVersions;
+        auto commonGainDb = 0.0f;
+
+        for (const auto& version : versions)
+        {
+            dubstep::EncodeResult encoded;
+
+            if (auto result = dubstep::encode (excerpt, sampleRate, payload, version.settings, encoded, password.has_value()); result.failed())
+            {
+                std::cout << ("  " + version.label.paddedRight (' ', 17) + result.getErrorMessage()).toStdString() << std::endl;
+                continue;
+            }
+
+            commonGainDb = std::min (commonGainDb, encoded.gainDb);
+            encodedVersions.emplace_back (&version, std::move (encoded));
+        }
+
+        for (auto& [version, encoded] : encodedVersions)
+            encoded.audio.applyGain (juce::Decibels::decibelsToGain (commonGainDb - encoded.gainDb));
+
+        excerpt.applyGain (juce::Decibels::decibelsToGain (commonGainDb));
+        write (excerpt, "original");
+
+        std::cout << (describe (input, track) + ". Excerpt " + dubstep::formatDuration (from) + " to "
+                      + dubstep::formatDuration (from + length / sampleRate) + ", message " + juce::String ((int) payload.size())
+                      + " bytes.\n").toStdString();
+
+        if (sourceGainDb + commonGainDb < -0.05f)
+            std::cout << ("All files, the original included, are turned down " + juce::String (-(sourceGainDb + commonGainDb), 1)
+                          + " dB so none clips and all play at the same level.\n").toStdString();
+
+        std::cout << "\nVersion            Data span    SNR       Error         Loudness   Bass LSD   Decodes\n";
+
+        for (const auto& [versionPointer, encoded] : encodedVersions)
+        {
+            const auto& version = *versionPointer;
+            dubstep::analysis::QualityReport report;
+            const auto analysed = dubstep::analysis::compare (excerpt, encoded.audio, sampleRate, report);
+
+            dubstep::DecodeResult decoded;
+            const auto decodes = dubstep::decode (encoded.audio, sampleRate, version.settings, decoded).wasOk()
+                                 && decoded.crcOk && decoded.payload == payload;
+
+            write (encoded.audio, version.label);
+
+            const auto span = (double) dubstep::encodedLength ((int) payload.size(), version.settings, sampleRate) / sampleRate;
+            const auto loudness = report.loudnessEncodedLufs - report.loudnessOriginalLufs;
+            juce::String row;
+            row << "  " << version.label.paddedRight (' ', 17) << ("0:00-" + dubstep::formatDuration (span)).paddedRight (' ', 13);
+
+            if (analysed.wasOk())
+                row << (juce::String (report.snrDb, 1) + " dB").paddedRight (' ', 10)
+                    << (juce::String (report.errorRmsDb, 1) + " dBFS").paddedRight (' ', 14)
+                    << ((loudness >= 0 ? "+" : "") + juce::String (loudness, 2) + " LU").paddedRight (' ', 11)
+                    << (juce::String (report.bassLsdDb, 1) + " dB").paddedRight (' ', 11);
+            else
+                row << analysed.getErrorMessage().paddedRight (' ', 46);
+
+            row << (decodes ? "yes" : "NO");
+            std::cout << row.toStdString() << std::endl;
+        }
+
+        note ("Wrote the original and " + juce::String ((int) versions.size()) + " encoded versions to " + outDir.getFullPathName());
+        return 0;
+    }
+
+    int runDetect (Arguments& args)
+    {
+        auto symbol = args.take ("-s", "--symbol");
+        auto originalPath = args.take ("--original", "--original");
+        const auto seconds = takeSeconds (args, "--seconds", 60.0);
+        const auto files = args.positionals (1, "detect");
+        const auto input = resolve (files[0]);
+        const auto track = load (input);
+
+        std::vector<double> periods;
+        juce::StringArray periodNotes;
+        dubstep::Settings settings;
+
+        if (symbol)
+        {
+            if (symbol->isEmpty() || ! symbol->containsOnly ("0123456789") || symbol->length() > 7)
+                fail ("-s needs a number of samples.");
+
+            settings.symbolLength = symbol->getIntValue();
+            periods.push_back (settings.symbolLength);
+            periodNotes.add ({});
+        }
+        else
+        {
+            const auto dpskLength = dubstep::schemeDefaultSymbolLength (dubstep::Scheme::dpsk);
+            periods = { (double) dpskLength, std::round (dubstep::dpsk::meanSymbolSpacing (dpskLength)),
+                        (double) dubstep::schemeDefaultSymbolLength (dubstep::Scheme::bass) };
+            periodNotes = { "(dpsk and multiband default)", "(dpsk default, average spacing)", "(bass default)" };
+        }
+
+        const auto stats = dubstep::detect::lowBand (track.buffer, track.sampleRate, periods, seconds);
+        const auto known = dubstep::detect::runDecoder (track.buffer, track.sampleRate, settings);
+
+        std::cout << (describe (input, track) + ". Looked at the first " + dubstep::formatDuration (stats.seconds) + ".\n\n").toStdString();
+
+        if (! stats.enough)
+        {
+            std::cout << ("This program's decoder    " + knownAlgorithmText (known) + "\n"
+                          + "Too short for the blind checks.\n").toStdString();
+            return 0;
+        }
+
+        // With --original, a second column for the same checks on the original (but not its decoder run).
+        std::optional<dubstep::detect::LowBandStats> before;
+
+        if (originalPath)
+        {
+            const auto original = load (resolve (*originalPath));
+
+            if (original.sampleRate != track.sampleRate)
+                fail ("The files have different sample rates.");
+
+            before = dubstep::detect::lowBand (original.buffer, original.sampleRate, periods, seconds);
+        }
+
+        const auto line = [&] (const juce::String& name, const juce::String& value, const juce::String& originalValue,
+                               const juce::String& note = {})
+        {
+            auto text = name.paddedRight (' ', 26) + value.paddedRight (' ', 22);
+
+            if (before)
+                text << originalValue.paddedRight (' ', 22);
+
+            std::cout << (text + note).trimEnd().toStdString() << "\n";
+        };
+
+        if (before)
+            line ({}, "This file", "Original");
+
+        line ("This program's decoder", knownAlgorithmText (known), "-");
+
+        const auto& s = stats.strongest;
+        line ("Strongest low-band rhythm", rhythmText (s, true), before ? rhythmText (before->strongest, true) : juce::String(),
+              "(" + juce::String (s.periodSamples / track.sampleRate, 3) + " s, "
+                  + juce::String (60.0 * track.sampleRate / s.periodSamples, 1) + " BPM)");
+
+        for (size_t i = 0; i < periods.size(); ++i)
+            line ("Rhythm at " + juce::String ((int) periods[i]) + " samples", rhythmText (stats.at[i], false),
+                  before ? rhythmText (before->at[i], false) : juce::String(), periodNotes[(int) i]);
+
+        line ("Level pile-up", pileupText (stats),
+              before ? juce::String (before->pileupAt (stats.pileupLevelDb), 2) + " at the same level" : juce::String());
         return 0;
     }
 
@@ -652,6 +1080,12 @@ unless the message is password-protected), 3 password missing or wrong.
 
         if (command == "bench")
             return runBench (args);
+
+        if (command == "preview")
+            return runPreview (args);
+
+        if (command == "detect")
+            return runDetect (args);
 
         fail ("Unknown command \"" + command + "\". See dubstep-data --help.");
     }

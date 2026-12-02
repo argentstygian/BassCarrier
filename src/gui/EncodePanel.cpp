@@ -130,16 +130,16 @@ void EncodePanel::updateCapacity()
 
     if (track != nullptr)
     {
-        const auto capacity = dubstep::payloadCapacity (track->buffer.getNumSamples(), settings.symbolLength);
+        const auto capacity = dubstep::payloadCapacity (track->buffer.getNumSamples(), settings, track->sampleRate);
         fits = bytes <= capacity;
         byteCount.setText (juce::String (bytes) + " / " + juce::String (capacity) + " bytes" + passwordNote,
                            juce::dontSendNotification);
 
-        const auto seconds = (double) (dubstep::frameOverheadBits + 8 * bytes) * settings.symbolLength / track->sampleRate;
+        const auto seconds = (double) dubstep::encodedLength (bytes, settings, track->sampleRate) / track->sampleRate;
         capacityLabel.setText (fits ? "The message takes the first " + dubstep::formatDuration (seconds) + " of the track. "
                                           "The rest plays unchanged."
                                     : "Too long for this track by " + juce::String (bytes - capacity)
-                                          + " bytes. Shorten it or lower the samples per bit.",
+                                          + " bytes. Shorten it or lower the samples per symbol.",
                                juce::dontSendNotification);
 
         if (auto error = dubstep::validate (settings, track->sampleRate); error.isNotEmpty())
@@ -219,8 +219,14 @@ void EncodePanel::encodeTo (const juce::File& output)
             if (password.isNotEmpty())
                 outcome.result = dubstep::crypto::seal (payload, password, frame);
 
+            // With a password, the codes are keyed too, so only the password can even find the message.
+            auto keyed = settings;
+
+            if (outcome.result.wasOk() && password.isNotEmpty())
+                keyed.codeKey = dubstep::crypto::codeKey (password);
+
             if (outcome.result.wasOk())
-                outcome.result = dubstep::encode (audio->buffer, audio->sampleRate, frame, settings, encoded,
+                outcome.result = dubstep::encode (audio->buffer, audio->sampleRate, frame, keyed, encoded,
                                                   password.isNotEmpty());
 
             if (outcome.result.wasOk())
@@ -251,7 +257,7 @@ void EncodePanel::encodeTo (const juce::File& output)
             refreshPlayButtons();
 
             if (onEncoded)
-                onEncoded (output, settings.symbolLength, password);
+                onEncoded (output, settings, password);
         });
 }
 
@@ -320,7 +326,7 @@ void EncodePanel::resized()
     passwordLabel.setBounds (row.removeFromLeft (110));
     passwordEditor.setBounds (row.removeFromLeft (std::min (row.getWidth(), 380)));
     area.removeFromBottom (gap);
-    settingsControls.setBounds (area.removeFromBottom (58));
+    settingsControls.setBounds (area.removeFromBottom (CodecSettingsControls::preferredHeight));
     area.removeFromBottom (12);
     messageEditor.setBounds (area);
 }

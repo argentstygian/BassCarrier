@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -28,4 +29,10 @@ namespace dubstep::crypto
 
     /** Decrypts a sealed message. Fails if the password is wrong or the message was altered or damaged. */
     juce::Result open (const std::vector<std::uint8_t>& sealed, const juce::String& password, std::vector<std::uint8_t>& plain);
+
+    /** The key for the codes that hide where a password-protected message is (Settings::codeKey): Argon2id
+        of the password under a fixed salt, so the encoder and decoder get the same key before either has
+        seen the message. Separate from the message key, which uses a fresh salt each time. Takes a
+        fraction of a second, like sealing. */
+    std::array<std::uint8_t, 32> codeKey (const juce::String& password);
 }

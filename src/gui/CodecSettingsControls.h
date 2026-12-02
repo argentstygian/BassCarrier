@@ -4,14 +4,29 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-/** Symbol length and cutoff sliders, with the resulting bit rate. Used by both the encode and decode tabs. */
+/** Scheme picker, symbol length and a strength (DPSK, multiband) or cutoff (bass) slider, with the resulting
+    bit rate. Used by both tabs: the encode tab sets how to hide the message, the decode tab how to look for
+    it, with "Detect automatically" as an extra choice. */
 class CodecSettingsControls final : public juce::Component
 {
 public:
-    CodecSettingsControls();
+    enum class Purpose { encoding, decoding };
 
+    explicit CodecSettingsControls (Purpose);
+
+    /** Three rows of controls. */
+    static constexpr int preferredHeight = 90;
+
+    /** The settings to use. A symbol length left at the scheme's default comes back as 0, so that
+        auto-detection gives each scheme its own default (see dubstep::withDefaults). When detecting
+        automatically, the scheme is the one to try first. */
     dubstep::Settings getSettings() const;
-    void setSymbolLength (int samples);
+
+    /** Decoding only: true when "Detect automatically" is chosen. */
+    bool isAutoDetect() const;
+
+    /** Shows these settings, for example the ones a file was just encoded with. 0 means the default. */
+    void setSettings (dubstep::Scheme scheme, int symbolLength);
 
     /** For the bits-per-second readout. */
     void setSampleRate (double rate);
@@ -21,9 +36,16 @@ public:
     void resized() override;
 
 private:
+    dubstep::Scheme shownScheme() const;
+    void schemeChanged();
     void updateRate();
+    void changed();
 
-    juce::Label symbolLabel { {}, "Samples per bit" }, cutoffLabel { {}, "Bass cutoff" }, rateLabel;
-    juce::Slider symbolSlider, cutoffSlider;
+    const Purpose purpose;
+    juce::Label schemeLabel { {}, "Scheme" }, symbolLabel { {}, "Samples per symbol" };
+    juce::Label strengthLabel { {}, "Strength" }, cutoffLabel { {}, "Bass cutoff" }, rateLabel;
+    juce::ComboBox schemeBox;
+    juce::Slider symbolSlider, strengthSlider, cutoffSlider;
     double sampleRate = 44100.0;
+    dubstep::Scheme previousScheme = dubstep::Scheme::dpsk;
 };

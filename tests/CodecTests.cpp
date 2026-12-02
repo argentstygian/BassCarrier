@@ -2,6 +2,8 @@
 #include "AudioFiles.h"
 #include "Bench.h"
 #include "Crypto.h"
+#include "Detect.h"
+#include "DpskCodec.h"
 #include "DubstepCodec.h"
 #include "MultibandCodec.h"
 
@@ -450,13 +452,22 @@ namespace
                 const auto viaMultiband = encodeOrFail (track, 44100.0, bytesOf ("mb"), multibandSettings (dubstep::defaultSymbolLength));
                 const auto viaBass = encodeOrFail (track, 44100.0, bytesOf ("bass"), {});
 
+                // Both were encoded at 5500 samples per symbol, which isn't multiband's default, so say so.
+                dubstep::Settings bassFirst;
+                bassFirst.symbolLength = dubstep::defaultSymbolLength;
+
                 dubstep::DecodeResult decoded;
                 auto used = dubstep::Scheme::bass;
-                expect (dubstep::decodeAnyScheme (viaMultiband, 44100.0, {}, decoded, used).wasOk());
+                expect (dubstep::decodeAnyScheme (viaMultiband, 44100.0, bassFirst, decoded, used).wasOk());
                 expect (used == dubstep::Scheme::multiband && decoded.crcOk && decoded.payload == bytesOf ("mb"));
 
                 expect (dubstep::decodeAnyScheme (viaBass, 44100.0, multibandSettings (dubstep::defaultSymbolLength), decoded, used).wasOk());
                 expect (used == dubstep::Scheme::bass && decoded.crcOk && decoded.payload == bytesOf ("bass"));
+
+                // With default lengths each scheme uses its own: a default DPSK file is found from blank settings.
+                const auto viaDpsk = encodeOrFail (track, 44100.0, bytesOf ("dpsk"), dpskSettings (0, std::nan ("")));
+                expect (dubstep::decodeAnyScheme (viaDpsk, 44100.0, {}, decoded, used).wasOk());
+                expect (used == dubstep::Scheme::dpsk && decoded.crcOk && decoded.payload == bytesOf ("dpsk"));
             }
 
             beginTest ("Multiband: plain track has no message, bad strength is refused");
@@ -472,6 +483,7 @@ namespace
             }
 
             runDpskTests();
+            runDetectTests();
         }
 
         static dubstep::Settings dpskSettings (int symbolLength = 8192, double strengthDb = -10.0)
@@ -610,6 +622,190 @@ namespace
             expect (! decoded.inverted);
             expect (decoded.startSample <= 8, "frame start " + juce::String (decoded.startSample) + ", expected 0");
             logMessage ("    weakest bit " + juce::String (decoded.weakestMargin, 2) + ", mean " + juce::String (decoded.meanMargin, 2));
+        }
+
+        /** Three bass tones under a little noise. With jumpEvery > 0 the tones jump to new random phases
+            every jumpEvery samples, like symbol boundaries do. */
+        static juce::AudioBuffer<float> makeTones (double rate, double seconds, int jumpEvery)
+        {
+            juce::AudioBuffer<float> buffer (1, (int) (seconds * rate));
+            juce::Random random (777);
+            const double freqs[] { 60.0, 110.0, 190.0 };
+            double phases[] { 0.0, 1.0, 2.0 };
+
+            for (int i = 0; i < buffer.getNumSamples(); ++i)
+            {
+                if (jumpEvery > 0 && i > 0 && i % jumpEvery == 0)
+                    for (auto& p : phases)
+                        p = random.nextDouble() * juce::MathConstants<double>::twoPi;
+
+                double v = 0.02 * (random.nextDouble() * 2.0 - 1.0);
+
+                for (int k = 0; k < 3; ++k)
+                    v += 0.2 * std::sin (juce::MathConstants<double>::twoPi * freqs[k] * i / rate + phases[k]);
+
+                buffer.setSample (0, i, (float) v);
+            }
+
+            return buffer;
+        }
+
+        void runDetectTests()
+        {
+            beginTest ("Detect: a change every N samples stands out at N; steady tones don't");
+            {
+                const std::vector<double> period { 9000.0 };
+                const auto jumping = dubstep::detect::lowBand (makeTones (44100.0, 40.0, 9000), 44100.0, period);
+                const auto steady = dubstep::detect::lowBand (makeTones (44100.0, 40.0, 0), 44100.0, period);
+
+                expect (jumping.enough && steady.enough);
+                expect (jumping.at[0].z >= 8.0, "z " + juce::String (jumping.at[0].z, 1));
+                expect (std::abs (jumping.at[0].periodSamples / 9000.0 - 1.0) < 0.003,
+                        "period " + juce::String (jumping.at[0].periodSamples, 1));
+                expect (steady.at[0].z < 5.0, "z " + juce::String (steady.at[0].z, 1));
+                logMessage ("    z " + juce::String (jumping.at[0].z, 1) + " with jumps, " + juce::String (steady.at[0].z, 1) + " without");
+            }
+
+            beginTest ("Detect: the decoder finds a DPSK message, and none in a plain track");
+            {
+                const auto track = makeTrack (2, 44100.0, 20.0);
+                const auto encoded = encodeOrFail (track, 44100.0, bytesOf ("hidden"), dpskSettings (0, std::nan ("")));
+                const auto found = dubstep::detect::runDecoder (encoded, 44100.0, {});
+                expect (found.found && found.crcOk && found.scheme == dubstep::Scheme::dpsk);
+
+                const auto plain = dubstep::detect::runDecoder (track, 44100.0, {});
+                expect (! (plain.found && plain.crcOk));
+            }
+
+            beginTest ("Detect: too little audio is reported, not guessed at");
+            {
+                const auto stats = dubstep::detect::lowBand (makeTones (44100.0, 1.0, 0), 44100.0, { 22050.0 });
+                expect (! stats.enough);
+            }
+
+            runHardeningTests();
+        }
+
+        void runHardeningTests()
+        {
+            const auto keyA = dubstep::crypto::codeKey ("correct horse battery staple");
+            const auto keyB = dubstep::crypto::codeKey ("correct horse battery stable");
+
+            beginTest ("Code keys: different passwords give different keys, the same one the same key");
+            {
+                expect (keyA != keyB);
+                expect (keyA == dubstep::crypto::codeKey ("correct horse battery staple"));
+            }
+
+            const auto track = makeTrack (2, 44100.0, 20.0);
+
+            auto settingsFor = [] (dubstep::Scheme scheme)
+            {
+                dubstep::Settings s;
+                s.scheme = scheme;
+                s.symbolLength = scheme == dubstep::Scheme::multiband ? 4096 : 0;
+                return dubstep::withDefaults (s);
+            };
+
+            for (auto scheme : { dubstep::Scheme::dpsk, dubstep::Scheme::multiband, dubstep::Scheme::bass })
+            {
+                beginTest ("Code keys: only the key finds a " + dubstep::schemeName (scheme) + " message");
+
+                auto keyed = settingsFor (scheme);
+                keyed.codeKey = keyA;
+                const auto encoded = encodeOrFail (track, 44100.0, bytesOf ("hidden"), keyed);
+
+                const auto withKey = decodeOrFail (encoded, 44100.0, keyed);
+                expect (withKey.crcOk && withKey.payload == bytesOf ("hidden"));
+
+                dubstep::DecodeResult d;
+                const auto noKey = dubstep::decode (encoded, 44100.0, settingsFor (scheme), d);
+                expect (noKey.failed() || ! d.crcOk, "found without the key");
+
+                auto wrong = keyed;
+                wrong.codeKey = keyB;
+                const auto wrongKey = dubstep::decode (encoded, 44100.0, wrong, d);
+                expect (wrongKey.failed() || ! d.crcOk, "found with the wrong key");
+
+                // And a public message isn't found with a key.
+                const auto plain = encodeOrFail (track, 44100.0, bytesOf ("public"), settingsFor (scheme));
+                const auto keyedLook = dubstep::decode (plain, 44100.0, keyed, d);
+                expect (keyedLook.failed() || ! d.crcOk, "public message found with a key");
+            }
+
+            beginTest ("DPSK gaps: the length doesn't depend on the key, the spacing does");
+            {
+                const auto open = dubstep::dpsk::symbolStarts (40, 8192, std::nullopt);
+                const auto a = dubstep::dpsk::symbolStarts (40, 8192, keyA);
+                const auto b = dubstep::dpsk::symbolStarts (40, 8192, keyB);
+
+                expect (open.back() == a.back() && a.back() == b.back());
+                expect (a != b && a != open);
+
+                bool gapsInRange = true;
+
+                for (size_t s = 1; s < a.size(); ++s)
+                {
+                    const auto gap = a[s] - a[s - 1] - 8192;
+                    gapsInRange = gapsInRange && gap >= 0 && gap <= 8192 / 5;
+                }
+
+                expect (gapsInRange);
+
+                // The first eight gaps are their own shuffle: the same whatever the frame length.
+                const auto shorter = dubstep::dpsk::symbolStarts (20, 8192, keyA);
+                expect (std::equal (shorter.begin(), shorter.begin() + 9, a.begin()));
+            }
+
+            beginTest ("Hardening: DPSK on steady tones shows no rhythm at the symbol period");
+            {
+                const auto tones = makeTones (44100.0, 60.0, 0);
+                dubstep::Settings s;
+                s.scheme = dubstep::Scheme::dpsk;
+                s.symbolLength = 8192;
+                s.strengthDb = -10.0;
+                s.codeKey = keyA;
+                const auto encoded = encodeOrFail (tones, 44100.0, Bytes (100, 0x5A), s);
+
+                const std::vector<double> periods { 8192.0, 8192.0 * 1.1 };
+                const auto before = dubstep::detect::lowBand (tones, 44100.0, periods);
+                const auto after = dubstep::detect::lowBand (encoded, 44100.0, periods);
+
+                logMessage ("    z at L " + juce::String (before.at[0].z, 1) + " -> " + juce::String (after.at[0].z, 1)
+                            + ", at the mean spacing " + juce::String (before.at[1].z, 1) + " -> " + juce::String (after.at[1].z, 1));
+                expect (after.at[0].z < 5.0 && after.at[1].z < 5.0);
+            }
+
+            beginTest ("Hardening: a quiet intro isn't topped up to one telltale level");
+            {
+                // 20 s of near silence (-70 dBFS noise), then the stand-in track.
+                const auto music = makeTrack (1, 44100.0, 40.0);
+                juce::AudioBuffer<float> withIntro (1, music.getNumSamples() + 20 * 44100);
+                juce::Random random (5);
+
+                for (int i = 0; i < 20 * 44100; ++i)
+                    withIntro.setSample (0, i, 0.0003f * (random.nextFloat() * 2.0f - 1.0f));
+
+                withIntro.copyFrom (0, 20 * 44100, music, 0, 0, music.getNumSamples());
+
+                for (auto scheme : { dubstep::Scheme::dpsk, dubstep::Scheme::multiband })
+                {
+                    auto s = settingsFor (scheme);
+                    s.symbolLength = 8192;
+                    const auto encoded = encodeOrFail (withIntro, 44100.0, Bytes (60, 0x33), s);
+                    const auto stats = dubstep::detect::lowBand (encoded, 44100.0, {});
+                    const auto original = dubstep::detect::lowBand (withIntro, 44100.0, {});
+                    const auto ratio = stats.pileup / std::max (1.0, original.pileupAt (stats.pileupLevelDb));
+
+                    logMessage ("    " + dubstep::schemeName (scheme) + ": pile-up " + juce::String (stats.pileup, 2) + " at "
+                                + juce::String ((int) stats.pileupLevelDb) + " dBFS, original "
+                                + juce::String (original.pileupAt (stats.pileupLevelDb), 2));
+                    expect (ratio < 2.0, dubstep::schemeName (scheme));
+
+                    const auto decoded = decodeOrFail (encoded, 44100.0, s);
+                    expect (decoded.crcOk);
+                }
+            }
         }
     };
 

@@ -1,8 +1,11 @@
 #pragma once
 
+#include "CodeStream.h"
+
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 /*  Hides a message in the bassline of a track, after Ben Cox's "Encoding data in dubstep drops":
@@ -46,16 +49,36 @@ namespace dubstep
 
     struct Settings
     {
-        int symbolLength = defaultSymbolLength;
+        /** Samples per symbol (a bit for bass, four bits for multiband and DPSK). 0 means the scheme's
+            default: see schemeDefaultSymbolLength(). */
+        int symbolLength = 0;
         double cutoffHz = defaultCutoffHz;   ///< Bass scheme only.
         Scheme scheme = Scheme::bass;
-        double strengthDb = -20.0;           ///< Multiband: carrier level against the music's band level. DPSK: phase margin, as a cosine in dB.
+
+        /** Multiband: carrier level against the music's band level. DPSK: phase margin, as a cosine in dB.
+            NaN means the scheme's default: see schemeDefaultStrengthDb(). */
+        double strengthDb = std::numeric_limits<double>::quiet_NaN();
+
+        /** Keys the codes (see CodeStream). Without one the public codes are used, which anyone with this
+            program can find; with one, nobody without the key can tell the track carries a message. Set it
+            from the password with crypto::codeKey for password-protected messages. */
+        std::optional<CodeKey> codeKey;
     };
 
     juce::String schemeName (Scheme scheme);
 
     /** Bits carried per symbol: 1 for bass, 4 for multiband and DPSK. */
     int bitsPerSymbol (Scheme scheme);
+
+    /** 5500 samples for bass; 22050 for multiband and DPSK. At 44.1 kHz all three carry about 8 bits/s. */
+    int schemeDefaultSymbolLength (Scheme scheme);
+
+    /** -10 dB for multiband and DPSK, the best trade-off on the bench; unused by bass. */
+    double schemeDefaultStrengthDb (Scheme scheme);
+
+    /** The settings with a 0 symbol length and NaN strength replaced by the scheme's defaults. Every
+        function here applies this itself; call it to show the values that will be used. */
+    Settings withDefaults (Settings settings);
 
     /** Checks the settings against a sample rate. Returns an empty string when they are usable. */
     juce::String validate (const Settings& settings, double sampleRate);

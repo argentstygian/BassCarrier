@@ -28,6 +28,18 @@ namespace
 
         return text;
     }
+
+    juce::String displayName (dubstep::Scheme scheme)
+    {
+        switch (scheme)
+        {
+            case dubstep::Scheme::dpsk:      return "DPSK";
+            case dubstep::Scheme::multiband: return "Multiband";
+            case dubstep::Scheme::bass:      break;
+        }
+
+        return "Classic bass";
+    }
 }
 
 DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p), pool (threadPool)
@@ -67,13 +79,18 @@ DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
     refreshPlayButtons();
 }
 
-void DecodePanel::decodeFile (const juce::File& newFile, int symbolLength, const juce::String& password)
+void DecodePanel::decodeEncodedFile (const juce::File& newFile, const dubstep::Settings& settings, const juce::String& password)
 {
-    settingsControls.setSymbolLength (symbolLength);
+    settingsControls.setSettings (settings.scheme, settings.symbolLength);
 
     if (password.isNotEmpty())
         passwordEditor.setText (password, false);
 
+    decodeFile (newFile);
+}
+
+void DecodePanel::decodeFile (const juce::File& newFile)
+{
     file = newFile;
     fileLabel.setText (file.getFileName(), juce::dontSendNotification);
     refreshPlayButtons();
@@ -87,7 +104,7 @@ void DecodePanel::chooseFile()
                           [this] (const juce::FileChooser& fc)
                           {
                               if (auto chosen = fc.getResult(); chosen.existsAsFile())
-                                  decodeFile (chosen, settingsControls.getSettings().symbolLength);
+                                  decodeFile (chosen);
                           });
 }
 
@@ -109,20 +126,61 @@ void DecodePanel::startDecode()
         juce::Result result = juce::Result::ok();
         juce::Result decrypted = juce::Result::ok();  ///< Whether an encrypted payload could be opened.
         dubstep::DecodeResult decoded;
+        dubstep::Scheme scheme = dubstep::Scheme::dpsk;
         double sampleRate = 0.0;
     };
 
     const auto generation = ++decodeGeneration;
 
     runInBackground (pool, this,
-        [source = file, settings = settingsControls.getSettings(), password = passwordEditor.getText()]
+        [source = file, settings = settingsControls.getSettings(), autoDetect = settingsControls.isAutoDetect(),
+         password = passwordEditor.getText()]
         {
             Outcome outcome;
             dubstep::LoadedAudio audio;
             outcome.result = dubstep::loadAudioFile (source, audio);
+            outcome.scheme = settings.scheme;
 
+            auto attempt = [&] (const dubstep::Settings& s, dubstep::DecodeResult& d, dubstep::Scheme& used)
+            {
+                used = s.scheme;
+                return autoDetect ? dubstep::decodeAnyScheme (audio.buffer, audio.sampleRate, s, d, used)
+                                  : dubstep::decode (audio.buffer, audio.sampleRate, s, d);
+            };
+
+            // With a password, look with the codes it keys first (a protected message), then with the public
+            // codes (a plain message).
             if (outcome.result.wasOk())
-                outcome.result = dubstep::decode (audio.buffer, audio.sampleRate, settings, outcome.decoded);
+            {
+                auto found = juce::Result::fail ({});
+
+                if (password.isNotEmpty())
+                {
+                    auto keyed = settings;
+                    keyed.codeKey = dubstep::crypto::codeKey (password);
+                    found = attempt (keyed, outcome.decoded, outcome.scheme);
+                }
+
+                if (found.failed() || ! outcome.decoded.crcOk)
+                {
+                    dubstep::DecodeResult plain;
+                    auto plainScheme = settings.scheme;
+                    const auto plainFound = attempt (settings, plain, plainScheme);
+
+                    if (plainFound.wasOk() && (found.failed() || plain.crcOk))
+                    {
+                        outcome.decoded = std::move (plain);
+                        outcome.scheme = plainScheme;
+                        found = plainFound;
+                    }
+                    else if (found.failed())
+                    {
+                        found = plainFound;
+                    }
+                }
+
+                outcome.result = found;
+            }
 
             auto& decoded = outcome.decoded;
 
@@ -161,8 +219,15 @@ void DecodePanel::startDecode()
 
             const auto& decoded = outcome.decoded;
 
-            statsLabel.setText ("Starts at " + dubstep::formatDuration ((double) decoded.startSample / outcome.sampleRate)
-                                    + (decoded.encrypted ? "  |  encrypted" : "")
+            auto speed = juce::String();
+
+            if (std::abs (decoded.speedChangePercent) >= 0.05)
+                speed << "  |  playing " << juce::String (std::abs (decoded.speedChangePercent), 1) << "% "
+                      << (decoded.speedChangePercent > 0.0 ? "fast" : "slow");
+
+            statsLabel.setText (displayName (outcome.scheme) + "  |  starts at "
+                                    + dubstep::formatDuration ((double) decoded.startSample / outcome.sampleRate)
+                                    + speed + (decoded.encrypted ? "  |  encrypted" : "")
                                     + (decoded.inverted ? "  |  phase-inverted" : "") + "  |  weakest bit "
                                     + juce::String (juce::roundToInt (decoded.weakestMargin * 100.0f)) + "%, average "
                                     + juce::String (juce::roundToInt (decoded.meanMargin * 100.0f)) + "%",
@@ -258,7 +323,7 @@ void DecodePanel::resized()
     fileLabel.setBounds (row);
 
     area.removeFromTop (16);
-    settingsControls.setBounds (area.removeFromTop (58));
+    settingsControls.setBounds (area.removeFromTop (CodecSettingsControls::preferredHeight));
     area.removeFromTop (gap);
 
     row = area.removeFromTop (28);
@@ -304,5 +369,5 @@ void DecodePanel::filesDropped (const juce::StringArray& files, int, int)
 {
     dragHover = false;
     repaint();
-    decodeFile (juce::File (files[0]), settingsControls.getSettings().symbolLength);
+    decodeFile (juce::File (files[0]));
 }

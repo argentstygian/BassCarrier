@@ -10,8 +10,10 @@ namespace dubstep::multiband
 {
     namespace
     {
-        /** Quietest a carrier is ever added, as an RMS level: -60 dBFS. */
-        constexpr double floorRms = 0.001;
+        /** How far under the music the carriers go when a band is near-silent (see preamble::floorFor), and
+            their absolute minimum (-80 dBFS). */
+        constexpr double floorBelowMusicDb = 42.0;
+        constexpr double minimumFloorRms = 0.0001;
 
         /** Rounds of informed embedding. Carriers in the same symbol overlap slightly, so fixing one nudges
             the others; a few rounds settle that. */
@@ -121,7 +123,7 @@ namespace dubstep::multiband
         std::vector<double> added ((size_t) touched, 0.0);
         const auto strength = juce::Decibels::decibelsToGain (settings.strengthDb, -1000.0);
 
-        preamble::embed (x, added, sampleRate, L, strength);
+        preamble::embed (x, added, sampleRate, L, strength, settings.codeKey);
 
         // The music's RMS in each band over each data symbol: the level the carriers are shaped to.
         std::vector<double> bandRms ((size_t) (numBands * dataSymbols), 0.0);
@@ -154,9 +156,12 @@ namespace dubstep::multiband
 
         // Symbols don't overlap, so each is embedded on its own. Informed embedding: make each correlation
         // reach at least its target on the right side, adding as little as possible.
+        juce::Random floorRandom (0xF1005LL);
+
         for (int m = 0; m < dataSymbols; ++m)
         {
             const auto offset = (size_t) (preambleLength + (std::int64_t) m * L);
+            const auto floorRms = preamble::floorFor (preamble::rmsOf (x, offset, L), floorBelowMusicDb, minimumFloorRms, floorRandom);
             std::array<std::vector<float>, numBands> carriers;
             std::array<double, numBands> signs {}, targets {};
 
@@ -168,7 +173,7 @@ namespace dubstep::multiband
                     continue;  // Padding at the end of the last symbol: nothing to carry.
 
                 signs[(size_t) k] = bits[bit] ? 1.0 : -1.0;
-                carriers[(size_t) k] = preamble::bandNoise (k, P + m, L, sampleRate);
+                carriers[(size_t) k] = preamble::bandNoise (k, P + m, L, sampleRate, settings.codeKey);
                 targets[(size_t) k] = std::sqrt ((double) L) * std::max (floorRms, strength * bandRms[(size_t) (m * numBands + k)]);
             }
 
@@ -223,12 +228,13 @@ namespace dubstep::multiband
         const auto y = preamble::monoMix (input, numSamples);
         const auto maxStart = std::min<std::int64_t> ((std::int64_t) (maxStartSeconds * sampleRate), numSamples - minimum);
 
-        juce::String failure = "No multiband dubstep-data message found. Check that samples per bit is set to the value "
-                               "used to encode (default " + juce::String (defaultSymbolLength) + ").";
+        juce::String failure = "No multiband dubstep-data message found. Check that samples per symbol is set to the value "
+                               "used to encode (default " + juce::String (schemeDefaultSymbolLength (Scheme::multiband))
+                               + "), and give the password if there is one: without it a protected message can't be found.";
         DecodeResult fallback;
         bool haveFallback = false;
 
-        for (const auto& candidate : preamble::find (y, sampleRate, L, maxStart, 8))
+        for (const auto& candidate : preamble::find (y, sampleRate, L, maxStart, 8, settings.codeKey))
         {
             const auto polarity = candidate.inverted ? -1.0 : 1.0;
 
@@ -257,7 +263,7 @@ namespace dubstep::multiband
 
                 for (int k = 0; k < numBands; ++k)
                 {
-                    const auto c = preamble::bandNoise (k, P + symbolsRead, L, sampleRate);
+                    const auto c = preamble::bandNoise (k, P + symbolsRead, L, sampleRate, settings.codeKey);
 
                     for (size_t i = 0; i < offsets.size(); ++i)
                     {

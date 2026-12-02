@@ -13,9 +13,9 @@ class EncodePanel final : public juce::Component,
 public:
     EncodePanel (Player&, juce::ThreadPool&);
 
-    /** Called after a successful encode, with the file written, the symbol length and the password used
+    /** Called after a successful encode, with the file written, the settings and the password used
         (empty if none). */
-    std::function<void (const juce::File&, int symbolLength, const juce::String& password)> onEncoded;
+    std::function<void (const juce::File&, const dubstep::Settings&, const juce::String& password)> onEncoded;
 
     void refreshPlayButtons();
 
@@ -43,7 +43,7 @@ private:
     juce::Label trackLabel, trackInfo, messageHeading { {}, "Message" }, byteCount, capacityLabel, statusLabel;
     juce::Label passwordLabel { {}, "Password" };
     juce::TextEditor messageEditor, passwordEditor;
-    CodecSettingsControls settingsControls;
+    CodecSettingsControls settingsControls { CodecSettingsControls::Purpose::encoding };
     juce::TextButton encodeButton { "Encode and save..." }, playResultButton { "Play result" };
 
     std::unique_ptr<juce::FileChooser> chooser;

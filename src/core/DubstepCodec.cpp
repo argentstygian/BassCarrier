@@ -46,6 +46,24 @@ namespace dubstep
             return value;
         }
 
+        /** Bass scheme with a code key: frame bit i is sent XORed with bit i of the key's stream, so without
+            the key the magic never shows up. Empty without a key. */
+        std::vector<bool> whitening (size_t count, const std::optional<CodeKey>& key)
+        {
+            std::vector<bool> w;
+
+            if (! key)
+                return w;
+
+            CodeStream stream (key, 0, CodeStream::bitWhitening, 0);
+            w.reserve (count);
+
+            for (size_t i = 0; i < count; ++i)
+                w.push_back (stream.nextBool());
+
+            return w;
+        }
+
         std::vector<double> mixToMono (const juce::AudioBuffer<float>& input)
         {
             const auto numSamples = (size_t) input.getNumSamples();
@@ -96,8 +114,31 @@ namespace dubstep
         return 1;
     }
 
-    int payloadCapacity (std::int64_t numSamples, const Settings& settings, double sampleRate)
+    int schemeDefaultSymbolLength (Scheme scheme)
     {
+        return scheme == Scheme::bass ? defaultSymbolLength : 22050;
+    }
+
+    double schemeDefaultStrengthDb (Scheme scheme)
+    {
+        return scheme == Scheme::bass ? 0.0 : -10.0;
+    }
+
+    Settings withDefaults (Settings settings)
+    {
+        if (settings.symbolLength == 0)
+            settings.symbolLength = schemeDefaultSymbolLength (settings.scheme);
+
+        if (std::isnan (settings.strengthDb))
+            settings.strengthDb = schemeDefaultStrengthDb (settings.scheme);
+
+        return settings;
+    }
+
+    int payloadCapacity (std::int64_t numSamples, const Settings& givenSettings, double sampleRate)
+    {
+        const auto settings = withDefaults (givenSettings);
+
         switch (settings.scheme)
         {
             case Scheme::multiband: return multiband::payloadCapacity (numSamples, settings.symbolLength, sampleRate);
@@ -108,8 +149,10 @@ namespace dubstep
         return payloadCapacity (numSamples, settings.symbolLength);
     }
 
-    std::int64_t encodedLength (int payloadBytes, const Settings& settings, double sampleRate)
+    std::int64_t encodedLength (int payloadBytes, const Settings& givenSettings, double sampleRate)
     {
+        const auto settings = withDefaults (givenSettings);
+
         switch (settings.scheme)
         {
             case Scheme::multiband: return multiband::encodedLength (payloadBytes, settings.symbolLength, sampleRate);
@@ -120,8 +163,10 @@ namespace dubstep
         return ((std::int64_t) frameOverheadBits + (std::int64_t) payloadBytes * 8) * settings.symbolLength;
     }
 
-    juce::String validate (const Settings& settings, double sampleRate)
+    juce::String validate (const Settings& givenSettings, double sampleRate)
     {
+        const auto settings = withDefaults (givenSettings);
+
         if (! (sampleRate > 0.0))
             return "The audio has no sample rate.";
 
@@ -234,10 +279,12 @@ namespace dubstep
     juce::Result encode (const juce::AudioBuffer<float>& input,
                          double sampleRate,
                          const std::vector<std::uint8_t>& payload,
-                         const Settings& settings,
+                         const Settings& givenSettings,
                          EncodeResult& result,
                          bool encrypted)
     {
+        const auto settings = withDefaults (givenSettings);
+
         if (settings.scheme == Scheme::multiband)
             return multiband::encode (input, sampleRate, payload, settings, result, encrypted);
 
@@ -256,7 +303,11 @@ namespace dubstep
         if (payload.size() > (size_t) maxPayloadBytes)
             return juce::Result::fail ("The message is longer than " + juce::String (maxPayloadBytes) + " bytes.");
 
-        const auto bits = buildFrameBits (payload, encrypted);
+        auto bits = buildFrameBits (payload, encrypted);
+
+        if (const auto w = whitening (bits.size(), settings.codeKey); ! w.empty())
+            for (size_t i = 0; i < bits.size(); ++i)
+                bits[i] = bits[i] != w[i];
         const auto L = settings.symbolLength;
         const auto frameSymbols = (int) bits.size();
         const auto availableSymbols = (std::int64_t) numSamples / L;
@@ -353,9 +404,11 @@ namespace dubstep
 
     juce::Result decode (const juce::AudioBuffer<float>& input,
                          double sampleRate,
-                         const Settings& settings,
+                         const Settings& givenSettings,
                          DecodeResult& result)
     {
+        const auto settings = withDefaults (givenSettings);
+
         if (settings.scheme == Scheme::multiband)
             return multiband::decode (input, sampleRate, settings, result);
 
@@ -426,17 +479,33 @@ namespace dubstep
         // Find the frame: the first magic (either polarity) whose CRC checks out. If none does, fall back
         // to the first magic whose length fits, and report the CRC failure.
         std::optional<DecodeResult> fallback;
+        const auto w = whitening (numSymbols, settings.codeKey);
+
+        // count bits from position `at` of a frame starting at symbol `start`, undoing any whitening.
+        auto frameValue = [&] (size_t start, size_t at, int count, bool invert)
+        {
+            std::uint32_t value = 0;
+
+            for (int i = 0; i < count; ++i)
+            {
+                const auto k = at + (size_t) i;
+                const auto bit = (bits[start + k] != invert) != (w.empty() ? false : (bool) w[k]);
+                value = (value << 1) | (bit ? 1u : 0u);
+            }
+
+            return value;
+        };
 
         for (size_t start = 0; start + frameOverheadBits <= numSymbols; ++start)
         {
             for (bool invert : { false, true })
             {
-                const auto magic = readBits (bits, start, 16, invert);
+                const auto magic = frameValue (start, 0, 16, invert);
 
                 if (magic != frameMagic && magic != encryptedFrameMagic)
                     continue;
 
-                const auto length = (size_t) readBits (bits, start + 16, 16, invert);
+                const auto length = (size_t) frameValue (start, 16, 16, invert);
                 const auto frameBits = (size_t) frameOverheadBits + length * 8;
 
                 if (start + frameBits > numSymbols)
@@ -446,9 +515,9 @@ namespace dubstep
                 checked.reserve (length + 2);
 
                 for (size_t b = 0; b < length + 2; ++b)
-                    checked.push_back ((std::uint8_t) readBits (bits, start + 16 + b * 8, 8, invert));
+                    checked.push_back ((std::uint8_t) frameValue (start, 16 + b * 8, 8, invert));
 
-                const auto storedCrc = readBits (bits, start + 32 + length * 8, 16, invert);
+                const auto storedCrc = frameValue (start, 32 + length * 8, 16, invert);
 
                 DecodeResult found;
                 found.payload.assign (checked.begin() + 2, checked.end());
@@ -480,7 +549,8 @@ namespace dubstep
         }
 
         return juce::Result::fail ("No dubstep-data message found. Check that samples per bit is set to the value used "
-                                   "to encode (default " + juce::String (defaultSymbolLength) + ").");
+                                   "to encode (default " + juce::String (defaultSymbolLength) + "), and give the password "
+                                   "if there is one: without it a protected message can't be found.");
     }
 
     juce::Result decodeAnyScheme (const juce::AudioBuffer<float>& input,
