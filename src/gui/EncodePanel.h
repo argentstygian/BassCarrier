@@ -13,8 +13,9 @@ class EncodePanel final : public juce::Component,
 public:
     EncodePanel (Player&, juce::ThreadPool&);
 
-    /** Called after a successful encode, with the file written and the symbol length used. */
-    std::function<void (const juce::File&, int symbolLength)> onEncoded;
+    /** Called after a successful encode, with the file written, the symbol length and the password used
+        (empty if none). */
+    std::function<void (const juce::File&, int symbolLength, const juce::String& password)> onEncoded;
 
     void refreshPlayButtons();
 
@@ -40,7 +41,8 @@ private:
 
     juce::TextButton chooseButton { "Choose track..." }, playTrackButton { "Play" };
     juce::Label trackLabel, trackInfo, messageHeading { {}, "Message" }, byteCount, capacityLabel, statusLabel;
-    juce::TextEditor messageEditor;
+    juce::Label passwordLabel { {}, "Password" };
+    juce::TextEditor messageEditor, passwordEditor;
     CodecSettingsControls settingsControls;
     juce::TextButton encodeButton { "Encode and save..." }, playResultButton { "Play result" };
 

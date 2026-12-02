@@ -16,9 +16,10 @@
 
     Bits go out in this frame, most significant bit first:
 
-        magic 0xDB57 (16) | payload length in bytes (16) | payload | CRC-16/CCITT-FALSE of length+payload (16)
+        magic (16) | payload length in bytes (16) | payload | CRC-16/CCITT-FALSE of length+payload (16)
 
-    The decoder finds the symbol grid and the magic on its own, so audio that has been delayed, padded
+    The magic is 0xDB57 for a plain message and 0xDB5E for a password-protected one, whose payload is a
+    sealed message (see Crypto.h). The decoder finds the symbol grid and the magic on its own, so audio that has been delayed, padded
     or phase-inverted still decodes. After the frame the original bassline plays through unchanged. */
 namespace dubstep
 {
@@ -48,8 +49,9 @@ namespace dubstep
     /** CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). The check value for "123456789" is 0x29B1. */
     std::uint16_t crc16 (const std::uint8_t* data, size_t size);
 
-    /** The frame for a payload, one bool per bit. The payload must be at most maxPayloadBytes long. */
-    std::vector<bool> buildFrameBits (const std::vector<std::uint8_t>& payload);
+    /** The frame for a payload, one bool per bit. The payload must be at most maxPayloadBytes long.
+        encrypted picks the magic that marks the payload as a sealed (password-protected) message. */
+    std::vector<bool> buildFrameBits (const std::vector<std::uint8_t>& payload, bool encrypted = false);
 
     /** How many payload bytes fit in a track of numSamples samples at this symbol length (0 if none). */
     int payloadCapacity (std::int64_t numSamples, int symbolLength);
@@ -65,16 +67,19 @@ namespace dubstep
         float gainDb = 0.0f;             ///< Gain applied to avoid clipping; 0 or negative.
     };
 
-    /** Encodes payload into the track. Fails if the settings are invalid or the track is too short. */
+    /** Encodes payload into the track. Fails if the settings are invalid or the track is too short.
+        Pass encrypted = true when payload is a sealed message (see Crypto.h). */
     juce::Result encode (const juce::AudioBuffer<float>& input,
                          double sampleRate,
                          const std::vector<std::uint8_t>& payload,
                          const Settings& settings,
-                         EncodeResult& result);
+                         EncodeResult& result,
+                         bool encrypted = false);
 
     struct DecodeResult
     {
-        std::vector<std::uint8_t> payload;
+        std::vector<std::uint8_t> payload;  ///< For an encrypted frame, the sealed message.
+        bool encrypted = false;        ///< True if the payload is a sealed message (see Crypto.h).
         bool crcOk = false;            ///< False means a frame was found but its CRC didn't match.
         bool inverted = false;         ///< True if the audio had been phase-inverted.
         std::int64_t startSample = 0;  ///< Where the frame starts in the file.

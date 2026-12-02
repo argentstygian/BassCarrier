@@ -1,8 +1,10 @@
 #include "AudioFiles.h"
+#include "Crypto.h"
 #include "DubstepCodec.h"
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -217,6 +219,67 @@ namespace
                 dubstep::DecodeResult result;
                 const auto outcome = dubstep::decode (encoded, 44100.0, { 4000, dubstep::defaultCutoffHz }, result);
                 expect (outcome.failed() || ! result.crcOk);
+            }
+
+            beginTest ("Sealing: round trip, size, and a fresh salt each time");
+            {
+                const auto plain = bytesOf ("Gr\xc3\xbc\xc3\x9f" "e, secret bassline");
+                Bytes sealedA, sealedB, opened;
+                expect (dubstep::crypto::seal (plain, "correct horse", sealedA).wasOk());
+                expect (dubstep::crypto::seal (plain, "correct horse", sealedB).wasOk());
+                expectEquals ((int) sealedA.size(), (int) plain.size() + dubstep::crypto::overheadBytes);
+                expect (sealedA != sealedB, "two seals of the same message should differ");
+                expect (std::search (sealedA.begin(), sealedA.end(), plain.begin() + 8, plain.end()) == sealedA.end(),
+                        "plaintext visible in the sealed message");
+
+                expect (dubstep::crypto::open (sealedA, "correct horse", opened).wasOk());
+                expect (opened == plain);
+
+                Bytes emptySealed, emptyOpened;
+                expect (dubstep::crypto::seal ({}, "pw", emptySealed).wasOk());
+                expect (dubstep::crypto::open (emptySealed, "pw", emptyOpened).wasOk());
+                expect (emptyOpened.empty());
+            }
+
+            beginTest ("Sealing: wrong, missing or empty passwords and tampering are refused");
+            {
+                Bytes sealed, opened;
+                expect (dubstep::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
+                expect (dubstep::crypto::open (sealed, "wrong", opened).failed());
+                expect (dubstep::crypto::open (sealed, "", opened).failed());
+                expect (dubstep::crypto::seal (bytesOf ("x"), "", sealed).failed());
+
+                expect (dubstep::crypto::seal (bytesOf ("top secret"), "right", sealed).wasOk());
+
+                for (size_t i : { (size_t) 0, (size_t) dubstep::crypto::saltBytes, sealed.size() - 1 })
+                {
+                    auto tampered = sealed;
+                    tampered[i] ^= 0x01;
+                    expect (dubstep::crypto::open (tampered, "right", opened).failed(), "flipped byte " + juce::String ((int) i));
+                }
+
+                expect (dubstep::crypto::open (Bytes (10, 0), "right", opened).failed());
+            }
+
+            beginTest ("Encrypted frame round trip through audio");
+            {
+                const auto plain = bytesOf ("meet at the drop");
+                Bytes sealed, opened;
+                expect (dubstep::crypto::seal (plain, "bass", sealed).wasOk());
+
+                dubstep::EncodeResult encoded;
+                const auto outcome = dubstep::encode (makeTrack (2, 44100.0, 60.0), 44100.0, sealed, {}, encoded, true);
+                expect (outcome.wasOk(), outcome.getErrorMessage());
+
+                const auto decoded = decodeOrFail (encoded.audio, 44100.0, {});
+                expect (decoded.encrypted);
+                expect (decoded.crcOk);
+                expect (decoded.payload == sealed);
+                expect (dubstep::crypto::open (decoded.payload, "bass", opened).wasOk());
+                expect (opened == plain);
+
+                const auto plainFrame = decodeOrFail (encodeOrFail (makeTrack (2, 44100.0, 30.0), 44100.0, plain, {}), 44100.0, {});
+                expect (! plainFrame.encrypted);
             }
 
             beginTest ("Invalid settings are refused");

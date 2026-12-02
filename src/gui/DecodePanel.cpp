@@ -2,6 +2,8 @@
 
 #include "AudioFiles.h"
 #include "Background.h"
+#include "Crypto.h"
+#include "PasswordField.h"
 
 namespace
 {
@@ -32,8 +34,11 @@ DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
 {
     for (auto* c : std::initializer_list<juce::Component*> { &chooseButton, &playButton, &fileLabel, &settingsControls,
                                                              &decodeButton, &saveButton, &statusLabel, &messageHeading,
-                                                             &resultEditor, &statsLabel })
+                                                             &resultEditor, &statsLabel, &passwordLabel, &passwordEditor })
         addAndMakeVisible (c);
+
+    setUpPasswordField (passwordEditor, "Only needed for an encrypted message");
+    passwordEditor.onReturnKey = [this] { startDecode(); };
 
     fileLabel.setText ("No file chosen. Drop an encoded track here or choose one.", juce::dontSendNotification);
     fileLabel.setFont (juce::FontOptions (16.0f, juce::Font::bold));
@@ -62,9 +67,13 @@ DecodePanel::DecodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
     refreshPlayButtons();
 }
 
-void DecodePanel::decodeFile (const juce::File& newFile, int symbolLength)
+void DecodePanel::decodeFile (const juce::File& newFile, int symbolLength, const juce::String& password)
 {
     settingsControls.setSymbolLength (symbolLength);
+
+    if (password.isNotEmpty())
+        passwordEditor.setText (password, false);
+
     file = newFile;
     fileLabel.setText (file.getFileName(), juce::dontSendNotification);
     refreshPlayButtons();
@@ -98,6 +107,7 @@ void DecodePanel::startDecode()
     struct Outcome
     {
         juce::Result result = juce::Result::ok();
+        juce::Result decrypted = juce::Result::ok();  ///< Whether an encrypted payload could be opened.
         dubstep::DecodeResult decoded;
         double sampleRate = 0.0;
     };
@@ -105,7 +115,7 @@ void DecodePanel::startDecode()
     const auto generation = ++decodeGeneration;
 
     runInBackground (pool, this,
-        [source = file, settings = settingsControls.getSettings()]
+        [source = file, settings = settingsControls.getSettings(), password = passwordEditor.getText()]
         {
             Outcome outcome;
             dubstep::LoadedAudio audio;
@@ -113,6 +123,21 @@ void DecodePanel::startDecode()
 
             if (outcome.result.wasOk())
                 outcome.result = dubstep::decode (audio.buffer, audio.sampleRate, settings, outcome.decoded);
+
+            auto& decoded = outcome.decoded;
+
+            if (outcome.result.wasOk() && decoded.encrypted)
+            {
+                std::vector<std::uint8_t> plain;
+
+                if (! decoded.crcOk)
+                    outcome.decrypted = juce::Result::fail ("Found an encrypted message, but its checksum is wrong, "
+                                                            "so it is damaged and can't be decrypted.");
+                else
+                    outcome.decrypted = dubstep::crypto::open (decoded.payload, password, plain);
+
+                decoded.payload = std::move (plain);
+            }
 
             outcome.sampleRate = audio.sampleRate;
             return outcome;
@@ -135,19 +160,32 @@ void DecodePanel::startDecode()
             }
 
             const auto& decoded = outcome.decoded;
-            payload = decoded.payload;
-            saveButton.setEnabled (true);
-            showPayload();
-
-            setStatus (statusLabel, decoded.crcOk ? "Found a " + juce::String ((int) payload.size()) + "-byte message."
-                                                  : "Found a message, but its checksum is wrong, so parts of it are probably garbled.",
-                       ! decoded.crcOk);
 
             statsLabel.setText ("Starts at " + dubstep::formatDuration ((double) decoded.startSample / outcome.sampleRate)
+                                    + (decoded.encrypted ? "  |  encrypted" : "")
                                     + (decoded.inverted ? "  |  phase-inverted" : "") + "  |  weakest bit "
                                     + juce::String (juce::roundToInt (decoded.weakestMargin * 100.0f)) + "%, average "
                                     + juce::String (juce::roundToInt (decoded.meanMargin * 100.0f)) + "%",
                                 juce::dontSendNotification);
+
+            if (outcome.decrypted.failed())
+            {
+                setStatus (statusLabel, outcome.decrypted.getErrorMessage(), true);
+
+                if (decoded.crcOk)
+                    passwordEditor.grabKeyboardFocus();
+
+                return;
+            }
+
+            payload = decoded.payload;
+            saveButton.setEnabled (true);
+            showPayload();
+
+            const auto what = decoded.encrypted ? juce::String ("encrypted message") : juce::String ("message");
+            setStatus (statusLabel, decoded.crcOk ? "Found and read a " + juce::String ((int) payload.size()) + "-byte " + what + "."
+                                                  : "Found a message, but its checksum is wrong, so parts of it are probably garbled.",
+                       ! decoded.crcOk);
         });
 }
 
@@ -222,6 +260,11 @@ void DecodePanel::resized()
     area.removeFromTop (16);
     settingsControls.setBounds (area.removeFromTop (58));
     area.removeFromTop (gap);
+
+    row = area.removeFromTop (28);
+    passwordLabel.setBounds (row.removeFromLeft (110));
+    passwordEditor.setBounds (row.removeFromLeft (std::min (row.getWidth(), 380)));
+    area.removeFromTop (4);
 
     // Tall enough for a status message to wrap onto three lines; the buttons stay 30 high.
     row = area.removeFromTop (48);

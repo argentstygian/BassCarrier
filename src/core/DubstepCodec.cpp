@@ -13,6 +13,7 @@ namespace dubstep
     namespace
     {
         constexpr std::uint16_t frameMagic = 0xDB57;
+        constexpr std::uint16_t encryptedFrameMagic = 0xDB5E;
         constexpr int filterOrder = 4;
 
         /** The decoder lines up its symbol grid using only this many symbols from the start of the file,
@@ -102,7 +103,7 @@ namespace dubstep
         return crc;
     }
 
-    std::vector<bool> buildFrameBits (const std::vector<std::uint8_t>& payload)
+    std::vector<bool> buildFrameBits (const std::vector<std::uint8_t>& payload, bool encrypted)
     {
         jassert (payload.size() <= (size_t) maxPayloadBytes);
 
@@ -114,7 +115,7 @@ namespace dubstep
 
         std::vector<bool> bits;
         bits.reserve ((size_t) frameOverheadBits + payload.size() * 8);
-        appendBits (bits, frameMagic, 16);
+        appendBits (bits, encrypted ? encryptedFrameMagic : frameMagic, 16);
 
         for (auto byte : checked)
             appendBits (bits, byte, 8);
@@ -177,7 +178,8 @@ namespace dubstep
                          double sampleRate,
                          const std::vector<std::uint8_t>& payload,
                          const Settings& settings,
-                         EncodeResult& result)
+                         EncodeResult& result,
+                         bool encrypted)
     {
         if (auto error = validate (settings, sampleRate); error.isNotEmpty())
             return juce::Result::fail (error);
@@ -191,7 +193,7 @@ namespace dubstep
         if (payload.size() > (size_t) maxPayloadBytes)
             return juce::Result::fail ("The message is longer than " + juce::String (maxPayloadBytes) + " bytes.");
 
-        const auto bits = buildFrameBits (payload);
+        const auto bits = buildFrameBits (payload, encrypted);
         const auto L = settings.symbolLength;
         const auto frameSymbols = (int) bits.size();
         const auto availableSymbols = (std::int64_t) numSamples / L;
@@ -356,7 +358,9 @@ namespace dubstep
         {
             for (bool invert : { false, true })
             {
-                if (readBits (bits, start, 16, invert) != frameMagic)
+                const auto magic = readBits (bits, start, 16, invert);
+
+                if (magic != frameMagic && magic != encryptedFrameMagic)
                     continue;
 
                 const auto length = (size_t) readBits (bits, start + 16, 16, invert);
@@ -375,6 +379,7 @@ namespace dubstep
 
                 DecodeResult found;
                 found.payload.assign (checked.begin() + 2, checked.end());
+                found.encrypted = magic == encryptedFrameMagic;
                 found.crcOk = storedCrc == crc16 (checked.data(), checked.size());
                 found.inverted = invert;
                 found.startSample = std::max<std::int64_t> (0, offset - L + (std::int64_t) start * L);

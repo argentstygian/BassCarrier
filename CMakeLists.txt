@@ -21,6 +21,24 @@ FetchContent_Declare(JUCE
 FetchContent_MakeAvailable(JUCE)
 
 # ---------------------------------------------------------------------------
+# Monocypher (CC0 or BSD-2-Clause): Argon2id and XChaCha20-Poly1305 for password-protected messages.
+# Two source files, built as a small static library.
+# ---------------------------------------------------------------------------
+FetchContent_Declare(monocypher
+    GIT_REPOSITORY https://github.com/LoupVaillant/Monocypher.git
+    GIT_TAG        4.0.2
+    GIT_SHALLOW    TRUE)
+
+FetchContent_MakeAvailable(monocypher)
+
+add_library(monocypher STATIC
+    ${monocypher_SOURCE_DIR}/src/monocypher.c
+    ${monocypher_SOURCE_DIR}/src/monocypher.h)
+
+target_include_directories(monocypher SYSTEM PUBLIC ${monocypher_SOURCE_DIR}/src)
+set_target_properties(monocypher PROPERTIES FOLDER "third_party")
+
+# ---------------------------------------------------------------------------
 # Shared encoder/decoder. An INTERFACE library, so each executable compiles the JUCE modules
 # (and these sources) exactly once.
 # ---------------------------------------------------------------------------
@@ -29,6 +47,8 @@ add_library(dubstep_core INTERFACE)
 target_sources(dubstep_core INTERFACE
     src/core/AudioFiles.cpp
     src/core/AudioFiles.h
+    src/core/Crypto.cpp
+    src/core/Crypto.h
     src/core/DubstepCodec.cpp
     src/core/DubstepCodec.h)
 
@@ -36,7 +56,8 @@ target_include_directories(dubstep_core INTERFACE src/core)
 
 target_link_libraries(dubstep_core INTERFACE
     juce::juce_audio_formats
-    juce::juce_dsp)
+    juce::juce_dsp
+    monocypher)
 
 target_compile_definitions(dubstep_core INTERFACE
     DUBSTEP_DATA_VERSION="${PROJECT_VERSION}"
@@ -85,6 +106,7 @@ target_sources(dubstep_data_gui PRIVATE
     src/gui/Main.cpp
     src/gui/MainComponent.cpp
     src/gui/MainComponent.h
+    src/gui/PasswordField.h
     src/gui/Player.cpp
     src/gui/Player.h)
 

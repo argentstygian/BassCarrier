@@ -1,6 +1,8 @@
 #include "EncodePanel.h"
 
 #include "Background.h"
+#include "Crypto.h"
+#include "PasswordField.h"
 
 namespace
 {
@@ -22,8 +24,12 @@ EncodePanel::EncodePanel (Player& p, juce::ThreadPool& threadPool) : player (p),
 {
     for (auto* c : std::initializer_list<juce::Component*> { &chooseButton, &playTrackButton, &trackLabel, &trackInfo,
                                                              &messageHeading, &byteCount, &messageEditor, &settingsControls,
-                                                             &capacityLabel, &encodeButton, &playResultButton, &statusLabel })
+                                                             &capacityLabel, &encodeButton, &playResultButton, &statusLabel,
+                                                             &passwordLabel, &passwordEditor })
         addAndMakeVisible (c);
+
+    setUpPasswordField (passwordEditor, "Optional. Encrypts the message (adds 32 bytes)");
+    passwordEditor.onTextChange = [this] { updateCapacity(); };
 
     trackLabel.setText ("No track chosen. Drop an audio file here or choose one.", juce::dontSendNotification);
     trackLabel.setFont (juce::FontOptions (16.0f, juce::Font::bold));
@@ -116,15 +122,18 @@ void EncodePanel::loadTrack (const juce::File& file)
 
 void EncodePanel::updateCapacity()
 {
-    const auto bytes = (int) messageBytes().size();
+    const auto protect = passwordEditor.getText().isNotEmpty();
+    const auto bytes = (int) messageBytes().size() + (protect ? dubstep::crypto::overheadBytes : 0);
     const auto settings = settingsControls.getSettings();
+    const auto passwordNote = protect ? " (" + juce::String (dubstep::crypto::overheadBytes) + " for the password)" : juce::String();
     bool fits = true;
 
     if (track != nullptr)
     {
         const auto capacity = dubstep::payloadCapacity (track->buffer.getNumSamples(), settings.symbolLength);
         fits = bytes <= capacity;
-        byteCount.setText (juce::String (bytes) + " / " + juce::String (capacity) + " bytes", juce::dontSendNotification);
+        byteCount.setText (juce::String (bytes) + " / " + juce::String (capacity) + " bytes" + passwordNote,
+                           juce::dontSendNotification);
 
         const auto seconds = (double) (dubstep::frameOverheadBits + 8 * bytes) * settings.symbolLength / track->sampleRate;
         capacityLabel.setText (fits ? "The message takes the first " + dubstep::formatDuration (seconds) + " of the track. "
@@ -141,7 +150,7 @@ void EncodePanel::updateCapacity()
     }
     else
     {
-        byteCount.setText (juce::String (bytes) + " bytes", juce::dontSendNotification);
+        byteCount.setText (juce::String (bytes) + " bytes" + passwordNote, juce::dontSendNotification);
         capacityLabel.setText ("Choose a track to see how much fits.", juce::dontSendNotification);
     }
 
@@ -198,13 +207,21 @@ void EncodePanel::encodeTo (const juce::File& output)
     };
 
     const auto settings = settingsControls.getSettings();
+    const auto password = passwordEditor.getText();
 
     runInBackground (pool, this,
-        [audio = track, payload = messageBytes(), settings, output]
+        [audio = track, payload = messageBytes(), settings, output, password]
         {
             Outcome outcome;
             dubstep::EncodeResult encoded;
-            outcome.result = dubstep::encode (audio->buffer, audio->sampleRate, payload, settings, encoded);
+            auto frame = payload;
+
+            if (password.isNotEmpty())
+                outcome.result = dubstep::crypto::seal (payload, password, frame);
+
+            if (outcome.result.wasOk())
+                outcome.result = dubstep::encode (audio->buffer, audio->sampleRate, frame, settings, encoded,
+                                                  password.isNotEmpty());
 
             if (outcome.result.wasOk())
                 outcome.result = dubstep::writeAudioFile (output, encoded.audio, audio->sampleRate, outputBitsPerSample);
@@ -213,7 +230,7 @@ void EncodePanel::encodeTo (const juce::File& output)
             outcome.gainDb = encoded.gainDb;
             return outcome;
         },
-        [this, output, settings] (const Outcome& outcome)
+        [this, output, settings, password] (const Outcome& outcome)
         {
             busy = false;
             updateCapacity();
@@ -225,7 +242,7 @@ void EncodePanel::encodeTo (const juce::File& output)
             }
 
             resultFile = output;
-            auto text = "Saved " + output.getFileName() + ".";
+            auto text = "Saved " + output.getFileName() + (password.isNotEmpty() ? ", encrypted with the password." : ".");
 
             if (outcome.gainDb < 0.0f)
                 text << " Turned down " << juce::String (-outcome.gainDb, 1) << " dB to avoid clipping.";
@@ -234,7 +251,7 @@ void EncodePanel::encodeTo (const juce::File& output)
             refreshPlayButtons();
 
             if (onEncoded)
-                onEncoded (output, settings.symbolLength);
+                onEncoded (output, settings.symbolLength, password);
         });
 }
 
@@ -299,6 +316,10 @@ void EncodePanel::resized()
     area.removeFromBottom (gap);
     capacityLabel.setBounds (area.removeFromBottom (24));
     area.removeFromBottom (4);
+    row = area.removeFromBottom (28);
+    passwordLabel.setBounds (row.removeFromLeft (110));
+    passwordEditor.setBounds (row.removeFromLeft (std::min (row.getWidth(), 380)));
+    area.removeFromBottom (gap);
     settingsControls.setBounds (area.removeFromBottom (58));
     area.removeFromBottom (12);
     messageEditor.setBounds (area);

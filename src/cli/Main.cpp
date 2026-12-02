@@ -1,4 +1,5 @@
 #include "AudioFiles.h"
+#include "Crypto.h"
 #include "DubstepCodec.h"
 #include "PlatformConsole.h"
 
@@ -23,15 +24,23 @@ Options:
   -m, --message <text>       Message to hide.
   -f, --message-file <file>  Hide the bytes of <file> instead. Use - to read stdin.
   -o, --out <file>           (decode) Write the message to <file> instead of stdout.
+  -p, --password <text>      Encrypt the message with this password (encode), or decrypt it (decode).
+      --password-file <file> Read the password from the first line of <file> instead.
   -s, --symbol <samples>     Samples per bit, 1024 or more (default 5500). Decode with the same value.
   -c, --cutoff <hz>          Low band that carries the data, 20-1000 Hz (default 100).
   -b, --bits <16|24|32>      (encode) Output bit depth (default 24; 32 is float WAV).
   -h, --help                 Show this help.
   -v, --version              Show the version.
 
+A password adds 32 bytes to the message. Other programs on this computer can see a password given
+with -p, so prefer --password-file on shared machines.
+
 Input can be WAV, AIFF, FLAC, Ogg, and on Windows also MP3, M4A and WMA.
-Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes are still written).
+Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes are still written,
+unless the message is password-protected), 3 password missing or wrong.
 )";
+
+    constexpr int exitPassword = 3;
 
     struct CliError
     {
@@ -137,6 +146,31 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
         return settings;
     }
 
+    /** The password from -p or --password-file, or nothing if neither was given. */
+    std::optional<juce::String> takePassword (Arguments& args)
+    {
+        auto password = args.take ("-p", "--password");
+        auto passwordFile = args.take ("--password-file", "--password-file");
+
+        if (password && passwordFile)
+            fail ("Give the password with -p or --password-file, not both.");
+
+        if (passwordFile)
+        {
+            const auto file = resolve (*passwordFile);
+
+            if (! file.existsAsFile())
+                fail ("Can't read the password file " + *passwordFile);
+
+            password = file.loadFileAsString().upToFirstOccurrenceOf ("\n", false, false).trimCharactersAtEnd ("\r");
+        }
+
+        if (password && password->isEmpty())
+            fail ("The password is empty.");
+
+        return password;
+    }
+
     dubstep::LoadedAudio load (const juce::File& file)
     {
         dubstep::LoadedAudio audio;
@@ -174,6 +208,7 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
         auto message = args.take ("-m", "--message");
         auto messageFile = args.take ("-f", "--message-file");
         auto bits = args.take ("-b", "--bits");
+        const auto password = takePassword (args);
         const auto settings = takeSettings (args);
         const auto files = args.positionals (2, "encode");
 
@@ -204,16 +239,42 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
         }
 
         const auto track = load (input);
+        const auto messageBytes = payload.size();
+
+        if (password)
+        {
+            // Check the room first, so a message that can't fit fails before the slow key derivation.
+            if (auto error = dubstep::validate (settings, track.sampleRate); error.isNotEmpty())
+                fail (error);
+
+            const auto capacity = dubstep::payloadCapacity (track.buffer.getNumSamples(), settings.symbolLength);
+
+            if ((int) messageBytes + dubstep::crypto::overheadBytes > capacity)
+                fail ("With a password the message needs " + juce::String ((int) messageBytes + dubstep::crypto::overheadBytes)
+                      + " bytes, but this track has room for " + juce::String (capacity)
+                      + " at this symbol length. Shorten the message or lower the symbol length.");
+
+            std::vector<std::uint8_t> sealed;
+
+            if (auto result = dubstep::crypto::seal (payload, *password, sealed); result.failed())
+                fail (result.getErrorMessage());
+
+            payload = std::move (sealed);
+        }
+
         dubstep::EncodeResult encoded;
 
-        if (auto result = dubstep::encode (track.buffer, track.sampleRate, payload, settings, encoded); result.failed())
+        if (auto result = dubstep::encode (track.buffer, track.sampleRate, payload, settings, encoded, password.has_value());
+            result.failed())
             fail (result.getErrorMessage());
 
         if (auto result = dubstep::writeAudioFile (output, encoded.audio, track.sampleRate, bitsPerSample); result.failed())
             fail (result.getErrorMessage());
 
         note (describe (input, track));
-        note ("Hid " + juce::String ((int) payload.size()) + " bytes in the first "
+        note ("Hid " + juce::String ((int) messageBytes) + " bytes"
+              + (password ? " (" + juce::String ((int) payload.size()) + " with the password protection)" : juce::String())
+              + " in the first "
               + dubstep::formatDuration ((double) encoded.bitsWritten * settings.symbolLength / track.sampleRate)
               + " (" + juce::String (encoded.bitsWritten) + " of " + juce::String (encoded.bitsAvailable)
               + " bits). Room for " + juce::String (dubstep::payloadCapacity (track.buffer.getNumSamples(), settings.symbolLength))
@@ -229,6 +290,7 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
     int runDecode (Arguments& args)
     {
         auto out = args.take ("-o", "--out");
+        const auto password = takePassword (args);
         const auto settings = takeSettings (args);
         const auto files = args.positionals (1, "decode");
 
@@ -238,6 +300,34 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
 
         if (auto result = dubstep::decode (track.buffer, track.sampleRate, settings, decoded); result.failed())
             fail (result.getErrorMessage());
+
+        const auto stats = "at " + dubstep::formatDuration ((double) decoded.startSample / track.sampleRate)
+                           + (decoded.inverted ? " (phase-inverted)" : "") + ". Weakest bit "
+                           + juce::String (juce::roundToInt (decoded.weakestMargin * 100.0f)) + "%, average "
+                           + juce::String (juce::roundToInt (decoded.meanMargin * 100.0f)) + "%.";
+
+        if (decoded.encrypted)
+        {
+            note ("Found a password-protected message " + stats);
+
+            // A damaged sealed message can't be decrypted at all, so there are no bytes to hand over.
+            if (! decoded.crcOk)
+                fail ("The checksum doesn't match, so the message is damaged and can't be decrypted.", 2);
+
+            if (! password)
+                fail ("This message is password-protected. Give the password with -p or --password-file.", exitPassword);
+
+            std::vector<std::uint8_t> plain;
+
+            if (auto result = dubstep::crypto::open (decoded.payload, *password, plain); result.failed())
+                fail (result.getErrorMessage(), exitPassword);
+
+            decoded.payload = std::move (plain);
+        }
+        else if (password)
+        {
+            note ("The message isn't password-protected, so the password wasn't needed.");
+        }
 
         if (out)
         {
@@ -255,11 +345,10 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
                 std::cerr << std::endl;
         }
 
-        note ("Found a " + juce::String ((int) decoded.payload.size()) + "-byte message at "
-              + dubstep::formatDuration ((double) decoded.startSample / track.sampleRate)
-              + (decoded.inverted ? " (phase-inverted)" : "") + ". Weakest bit "
-              + juce::String (juce::roundToInt (decoded.weakestMargin * 100.0f)) + "%, average "
-              + juce::String (juce::roundToInt (decoded.meanMargin * 100.0f)) + "%.");
+        if (decoded.encrypted)
+            note ("Decrypted a " + juce::String ((int) decoded.payload.size()) + "-byte message.");
+        else
+            note ("Found a " + juce::String ((int) decoded.payload.size()) + "-byte message " + stats);
 
         if (! decoded.crcOk)
             fail ("The checksum doesn't match, so some of the message is probably wrong.", 2);
@@ -277,10 +366,12 @@ Exit codes: 0 OK, 1 error, 2 message found but its checksum is wrong (the bytes 
         if (auto error = dubstep::validate (settings, track.sampleRate); error.isNotEmpty())
             fail (error);
 
-        std::cout << (describe (input, track) + ". Room for "
-                      + juce::String (dubstep::payloadCapacity (track.buffer.getNumSamples(), settings.symbolLength))
+        const auto capacity = dubstep::payloadCapacity (track.buffer.getNumSamples(), settings.symbolLength);
+
+        std::cout << (describe (input, track) + ". Room for " + juce::String (capacity)
                       + " bytes at " + juce::String (settings.symbolLength) + " samples per bit ("
-                      + juce::String (track.sampleRate / settings.symbolLength, 1) + " bits/s).")
+                      + juce::String (track.sampleRate / settings.symbolLength, 1) + " bits/s), or "
+                      + juce::String (std::max (0, capacity - dubstep::crypto::overheadBytes)) + " with a password.")
                          .toStdString()
                   << std::endl;
         return 0;

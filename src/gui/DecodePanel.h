@@ -12,8 +12,9 @@ class DecodePanel final : public juce::Component,
 public:
     DecodePanel (Player&, juce::ThreadPool&);
 
-    /** Loads file with the given symbol length and decodes it. */
-    void decodeFile (const juce::File& file, int symbolLength);
+    /** Loads file with the given symbol length and decodes it. A non-empty password replaces the one in
+        the password field. */
+    void decodeFile (const juce::File& file, int symbolLength, const juce::String& password = {});
 
     void refreshPlayButtons();
 
@@ -36,9 +37,10 @@ private:
 
     juce::TextButton chooseButton { "Choose file..." }, playButton { "Play" };
     juce::Label fileLabel, messageHeading { {}, "Message" }, statsLabel, statusLabel;
+    juce::Label passwordLabel { {}, "Password" };
     CodecSettingsControls settingsControls;
     juce::TextButton decodeButton { "Decode" }, saveButton { "Save message..." };
-    juce::TextEditor resultEditor;
+    juce::TextEditor resultEditor, passwordEditor;
 
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File file;
